@@ -73,6 +73,29 @@ namespace ChatApp.Server
             }
             return ReadUser(doc);
         }
+        public Task<PageResult<UserSummary>> SearchUsersAsync(int me, string query, int limit = 50, int? afterId = null, CancellationToken ct = default)
+        {
+            if(me <= 0 || string.IsNullOrWhiteSpace(query) || limit < 1 || limit > 100 || (afterId.HasValue && afterId.Value <= 0))
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");   
+            }
+
+            query = query.Trim();
+
+            if(query.EnumerateRunes().Count() > 100)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            foreach(char character in query)
+            {
+                if(char.IsControl(character))
+                {
+                    throw new InvalidOperationException("INVALID_REQUEST");
+                }
+            }
+            throw new NotImplementedException("Chưa triển khai tìm người dùng.");
+        }
         public async Task<UserSummary> EnsureProfileAsync(string verifiedUid, string username, string displayName, CancellationToken ct = default)
         {
             username = username.Trim().ToLowerInvariant();
