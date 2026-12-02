@@ -124,7 +124,11 @@ public class ChatServer
                     await ReplyAsync(sender, packet, new EmptyResult(), null, null, ct);
                     break;
                 }
-
+                if (packet.Type == "user.search.request")
+                {
+                    await HandleUserSearchAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
                 if (isRequest)
                 {
                     await ReplyAsync(
