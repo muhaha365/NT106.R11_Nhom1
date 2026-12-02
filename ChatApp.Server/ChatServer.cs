@@ -237,6 +237,68 @@ public class ChatServer
             client.SessionExpiresAt = null;
         }
     }
+    private async Task HandleFriendAddAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin lời mời không hợp lệ.", ct);
+            return;
+        }
+
+        FriendshipResult? result = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<FriendAddRequest>();
+            if (request == null)
+            {
+                throw new JsonException("Thiếu dữ liệu lời mời.");
+            }
+
+            var friendship = await _database.SendFriendRequestAsync(me, request.UserId, ct);
+            result = new FriendshipResult(friendship);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu lời mời không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "ID không hợp lệ hoặc bạn đang gửi lời mời cho chính mình.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FOUND")
+        {
+            code = ex.Message;
+            message = "Không tìm thấy người nhận.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "ALREADY_FRIENDS")
+        {
+            code = ex.Message;
+            message = "Hai người đã là bạn.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INCOMING_FRIEND_REQUEST")
+        {
+            code = ex.Message;
+            message = "Người này đã gửi lời mời cho bạn. Bạn có thể trả lời trong tab Lời mời.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Gửi lời mời thất bại: {ex.GetType().Name}: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa gửi được lời mời. Hãy thử lại sau.";
+        }
+
+        await ReplyAsync(client, packet, result, code, message, ct);
+    }
     private async Task HandleUserSearchAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
     {
         if (!packet.Payload.HasValue
