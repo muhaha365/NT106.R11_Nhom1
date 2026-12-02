@@ -233,6 +233,86 @@ public class ChatServer
             client.SessionExpiresAt = null;
         }
     }
+    private async Task HandleUserSearchAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue
+            || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin tìm kiếm không hợp lệ.", ct);
+            return;
+        }
+
+        PageResult<UserSummary>? result = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            UserSearchRequest? request =
+                packet.Payload.Value.Deserialize<UserSearchRequest>();
+
+            if (request == null)
+            {
+                throw new JsonException("Thiếu dữ liệu tìm kiếm.");
+            }
+
+            var page = await _database.SearchUsersAsync(
+                me,
+                request.Query,
+                request.Limit,
+                request.AfterId,
+                ct);
+
+            List<UserSummary> items = new List<UserSummary>();
+
+            lock (_sessionlock)
+            {
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+
+                foreach (UserSummary user in page.Items)
+                {
+                    bool isOnline =
+                        _onlineUsers.TryGetValue(user.Id, out var connection)
+                        && connection.SessionExpiresAt.HasValue
+                        && connection.SessionExpiresAt.Value > now;
+
+                    items.Add(new UserSummary(
+                        user.Id,
+                        user.Username,
+                        user.DisplayName,
+                        isOnline));
+                }
+            }
+
+            result = new PageResult<UserSummary>(items, page.NextAfterId);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu tìm kiếm không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex)
+            when (ex.Message == "INVALID_REQUEST")
+        {
+            code = "INVALID_REQUEST";
+            message = "Từ khóa hoặc thông tin phân trang không hợp lệ.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(
+                $"Tìm người thất bại: {ex.GetType().Name}: {ex.Message}");
+
+            code = "INTERNAL_ERROR";
+            message = "Server chưa tìm kiếm được. Hãy thử lại sau.";
+        }
+
+        await ReplyAsync(client, packet, result, code, message, ct);
+    }
     private async Task HandleFirebaseLoginAsync(ConnectedClient client, Packet packet, CancellationToken ct = default)
     {
         if (client.UserId != null)
