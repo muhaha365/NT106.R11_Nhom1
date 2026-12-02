@@ -129,6 +129,11 @@ public class ChatServer
                     await HandleUserSearchAsync(sender, packet, sender.UserId.Value, ct);
                     continue;
                 }
+                if (packet.Type == "friend.add.request")
+                {
+                    await HandleFriendAddAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
                 if (isRequest)
                 {
                     await ReplyAsync(
