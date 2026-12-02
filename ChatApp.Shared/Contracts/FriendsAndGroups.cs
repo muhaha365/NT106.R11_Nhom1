@@ -1,6 +1,6 @@
 namespace ChatApp.Shared.Contracts;
 
-// Dữ liệu công khai trên socket, không dùng UserData có PasswordHash.
+// Các cấu trúc dữ liệu trao đổi giữa client và server.
 public sealed record UserSummary(int Id, string Username, string DisplayName, bool IsOnline);
 public sealed record FriendshipSummary(int UserInvite, int UserReceive, string Status, DateTimeOffset CreatedAt);
 public sealed record FriendEntry(UserSummary User, FriendshipSummary Friendship);
@@ -13,3 +13,4 @@ public sealed record MessageResult(MessageSummary Message);
 public sealed record HistoryResult(IReadOnlyList<MessageSummary> Items, int? NextBeforeId);
 public sealed record UserIdResult(int UserId);
 public sealed record GroupMemberResult(int GroupId, int UserId);
+public sealed record UserSearchRequest(string Query, int Limit = 50, int? AfterId = null);
