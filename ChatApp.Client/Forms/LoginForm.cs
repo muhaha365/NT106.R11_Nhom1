@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using ChatApp.Client.Controls;
 using ChatApp.Shared.Contracts;
 using System.Security.Authentication;
 using static ChatApp.Client.AuthMessages;
@@ -9,6 +11,19 @@ namespace ChatApp.Client.Forms
         public LoginForm()
         {
             InitializeComponent();
+            if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
+            {
+                ApplyRoundedStyles();
+            }
+        }
+
+        private void ApplyRoundedStyles()
+        {
+            UiTheme.StyleRoundedPanel(panel1, Color.Transparent, 12);
+            UiTheme.StyleRoundedPanel(panelRight, UiTheme.Line, 12);
+            UiTheme.StyleRoundedButton(btn_connect, true, 9);
+            UiTheme.StyleRoundedButton(btn_forgotpassword, false, 7);
+            UiTheme.StyleRoundedButton(btn_demo_chat, false, 8);
         }
 
 

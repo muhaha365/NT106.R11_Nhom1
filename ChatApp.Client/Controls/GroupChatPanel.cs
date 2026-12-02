@@ -105,8 +105,9 @@ public sealed class GroupChatPanel : UserControl
         right.Controls.Add(groupMessages, 0, 2);
         right.Controls.Add(UiTheme.CreateActions(loadHistoryButton), 0, 3);
         right.Controls.Add(UiTheme.CreateHint("Soạn tin nhắn"), 0, 4);
-        var input = new RoundedPanel { Dock = DockStyle.Fill, FillColor = UiTheme.Surface, Padding = new Padding(12, 10, 12, 8) };
+        var input = new RoundedPanel { Dock = DockStyle.Fill, FillColor = UiTheme.Surface, BorderColor = UiTheme.Line, CornerRadius = 10, Padding = new Padding(12, 10, 12, 8) };
         groupMessageBox.BackColor = UiTheme.Surface;
+        groupMessageBox.ForeColor = UiTheme.Ink;
         input.Controls.Add(groupMessageBox);
         right.Controls.Add(input, 0, 5);
         right.Controls.Add(UiTheme.CreateActions(sendGroupButton, UiTheme.CreateHint("Enter để gửi · Shift+Enter để xuống dòng")), 0, 6);

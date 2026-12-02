@@ -5,6 +5,7 @@ using System.Data;
 using System.Drawing;
 using System.Text;
 using System.Windows.Forms;
+using ChatApp.Client.Controls;
 namespace ChatApp.Client.Forms
 {
     public partial class EmailVerificationForm : Form
@@ -15,10 +16,23 @@ namespace ChatApp.Client.Forms
         public EmailVerificationForm(FirebaseAuthClient firebase, string idToken, string email)
         {
             InitializeComponent();
+            if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
+            {
+                ApplyRoundedStyles();
+            }
 
             _firebase = firebase;
             _idToken = idToken;
             lblEmail.Text = $"Email: {email}";
+        }
+
+        private void ApplyRoundedStyles()
+        {
+            UiTheme.StyleRoundedPanel(panelCard, UiTheme.Line, 14);
+            UiTheme.StyleRoundedPanel(panelStatus, UiTheme.Line, 9);
+            UiTheme.StyleRoundedButton(btnSendEmail, true, 9);
+            UiTheme.StyleRoundedButton(btnCheckVerification, false, 9);
+            UiTheme.StyleRoundedButton(btnCancel, false, 9);
         }
         private void SetBusy(bool busy)
         {
