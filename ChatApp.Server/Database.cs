@@ -159,6 +159,61 @@ namespace ChatApp.Server
 
             return new PageResult<UserSummary>(items, null);
         }
+        public async Task<FriendshipSummary> SendFriendRequestAsync(int me, int receiverId, CancellationToken ct = default)
+        {
+            if (me <= 0 || receiverId <= 0 || me == receiverId)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            var friendshipRef = _db.Collection("friendship").Document(Pair(me, receiverId));
+
+            return await _db.RunTransactionAsync(async tx =>
+            {
+                var receiver = await tx.GetSnapshotAsync(User(receiverId));
+                if (!receiver.Exists)
+                {
+                    throw new InvalidOperationException("NOT_FOUND");
+                }
+
+                var doc = await tx.GetSnapshotAsync(friendshipRef);
+                if (doc.Exists)
+                {
+                    var existing = ReadFriendship(doc);
+
+                    if (existing.Status == "Accepted")
+                    {
+                        throw new InvalidOperationException("ALREADY_FRIENDS");
+                    }
+
+                    if (existing.Status == "Pending")
+                    {
+                        if (existing.UserInvite == me && existing.UserReceive == receiverId)
+                        {
+                            return existing;
+                        }
+
+                        if (existing.UserInvite == receiverId && existing.UserReceive == me)
+                        {
+                            throw new InvalidOperationException("INCOMING_FRIEND_REQUEST");
+                        }
+                    }
+
+                    throw new InvalidDataException("Dữ liệu quan hệ bạn bè không nhất quán.");
+                }
+
+                DateTime createdAt = DateTime.UtcNow;
+                tx.Create(friendshipRef, new Dictionary<string, object>
+                {
+                    ["UserInvite"] = me,
+                    ["UserReceive"] = receiverId,
+                    ["Status"] = "Pending",
+                    ["CreatedAt"] = Timestamp.FromDateTime(createdAt)
+                });
+
+                return new FriendshipSummary(me, receiverId, "Pending", new DateTimeOffset(createdAt));
+            }, cancellationToken: ct);
+        }
         public async Task<UserSummary> EnsureProfileAsync(string verifiedUid, string username, string displayName, CancellationToken ct = default)
         {
             username = username.Trim().ToLowerInvariant();
