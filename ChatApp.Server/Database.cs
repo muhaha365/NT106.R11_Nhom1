@@ -73,7 +73,7 @@ namespace ChatApp.Server
             }
             return ReadUser(doc);
         }
-        public Task<PageResult<UserSummary>> SearchUsersAsync(int me, string query, int limit = 50, int? afterId = null, CancellationToken ct = default)
+        public async Task<PageResult<UserSummary>> SearchUsersAsync(int me, string query, int limit = 50, int? afterId = null, CancellationToken ct = default)
         {
             if(me <= 0 || string.IsNullOrWhiteSpace(query) || limit < 1 || limit > 100 || (afterId.HasValue && afterId.Value <= 0))
             {
@@ -82,7 +82,7 @@ namespace ChatApp.Server
 
             query = query.Trim();
 
-            if(query.EnumerateRunes().Count() > 100)
+            if(query.EnumerateRunes().Count() > 50)
             {
                 throw new InvalidOperationException("INVALID_REQUEST");
             }
@@ -94,7 +94,61 @@ namespace ChatApp.Server
                     throw new InvalidOperationException("INVALID_REQUEST");
                 }
             }
-            throw new NotImplementedException("Chưa triển khai tìm người dùng.");
+            List<UserSummary> items = new List<UserSummary>();
+
+            const int batchSize = 100;
+            int? scanAfterId = afterId;
+
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var search = _db.Collection("users").OrderBy("Id");
+
+                if (scanAfterId.HasValue)
+                {
+                    search = search.WhereGreaterThan("Id", scanAfterId.Value);
+                }
+
+                var snapshot = await search.Limit(batchSize).GetSnapshotAsync(ct);
+
+                foreach (DocumentSnapshot document in snapshot.Documents)
+                {
+                    UserSummary user = ReadUser(document);
+                    scanAfterId = user.Id;
+
+                    if (user.Id == me)
+                    {
+                        continue;
+                    }
+
+                    bool matchesUsername = user.Username.Contains(
+                        query, StringComparison.OrdinalIgnoreCase);
+
+                    bool matchesDisplayName = user.DisplayName.Contains(
+                        query, StringComparison.OrdinalIgnoreCase);
+
+                    if (!matchesUsername && !matchesDisplayName)
+                    {
+                        continue;
+                    }
+
+                    if (items.Count == limit)
+                    {
+                        int nextAfterId = items[items.Count - 1].Id;
+                        return new PageResult<UserSummary>(items, nextAfterId);
+                    }
+
+                    items.Add(user);
+                }
+
+                if (snapshot.Count < batchSize)
+                {
+                    break;
+                }
+            }
+
+            return new PageResult<UserSummary>(items, null);
         }
         public async Task<UserSummary> EnsureProfileAsync(string verifiedUid, string username, string displayName, CancellationToken ct = default)
         {
