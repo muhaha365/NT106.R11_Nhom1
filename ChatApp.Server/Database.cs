@@ -59,6 +59,15 @@ namespace ChatApp.Server
             string displayName = doc.GetValue<string>("DisplayName");
             return new UserSummary(id, username, displayName, false);
         }
+        private static FriendshipSummary ReadFriendship(DocumentSnapshot doc)
+        {
+            int userInvite = doc.GetValue<int>("UserInvite");
+            int userReceive = doc.GetValue<int>("UserReceive");
+            string status = doc.GetValue<string>("Status");
+            DateTime createdAt = doc.GetValue<Timestamp>("CreatedAt").ToDateTime();
+
+            return new FriendshipSummary(userInvite, userReceive, status, new DateTimeOffset(createdAt));
+        }
 
         public async Task<UserSummary?> GetUserAsync(int id, CancellationToken ct = default)
         {
