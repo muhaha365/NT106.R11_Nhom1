@@ -1,4 +1,6 @@
-﻿using ChatApp.Shared.Contracts;
+﻿using System.ComponentModel;
+using ChatApp.Client.Controls;
+using ChatApp.Shared.Contracts;
 using System.Text;
 using System.Text.RegularExpressions;
 using static ChatApp.Client.AuthMessages;
@@ -10,6 +12,17 @@ namespace ChatApp.Client.Forms
         public RegisterForm()
         {
             InitializeComponent();
+            if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
+            {
+                ApplyRoundedStyles();
+            }
+        }
+
+        private void ApplyRoundedStyles()
+        {
+            UiTheme.StyleRoundedPanel(panel1, UiTheme.Line, 14);
+            UiTheme.StyleRoundedPanel(panel2, UiTheme.Line, 12);
+            UiTheme.StyleRoundedButton(btnRegister, true, 9);
         }
         private async void button1_Click_1(object sender, EventArgs e)
         {

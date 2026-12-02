@@ -72,19 +72,19 @@ internal sealed class MessageTimeline : UserControl
         {
             var own = message.SenderId == selfId;
             var name = own ? "Bạn" : senderName(message.SenderId);
-            var fill = own ? UiTheme.Accent : Color.White;
+            var fill = own ? UiTheme.Accent : UiTheme.Card;
             var host = new Panel { BackColor = UiTheme.Surface, TabStop = false };
-            var bubble = new RoundedPanel { FillColor = fill };
+            var bubble = new RoundedPanel { FillColor = fill, BorderColor = own ? Color.Transparent : UiTheme.Line };
             var caption = new Label {
                 Text = $"{name}  ·  {message.SendTime.ToLocalTime():dd/MM HH:mm}",
-                ForeColor = own ? Color.FromArgb(227, 231, 255) : UiTheme.Muted,
+                ForeColor = own ? UiTheme.OnAccentMuted : UiTheme.Muted,
                 BackColor = fill, Font = _captionFont, AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft
             };
             var body = new MessageBody {
                 Text = message.Content, ReadOnly = true, Multiline = true, WordWrap = true,
                 BorderStyle = BorderStyle.None, ScrollBars = RichTextBoxScrollBars.None, DetectUrls = false,
-                BackColor = fill, ForeColor = own ? Color.White : UiTheme.Ink, Font = Font,
+                BackColor = fill, ForeColor = own ? UiTheme.OnAccent : UiTheme.Ink, Font = Font,
                 AccessibleName = $"Tin nhắn của {name}, {message.SendTime.ToLocalTime():dd/MM HH:mm}",
                 TabStop = true
             };

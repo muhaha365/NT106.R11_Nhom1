@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using ChatApp.Shared.Contracts;
 
@@ -6,18 +7,31 @@ namespace ChatApp.Client.Controls;
 internal static class UiTheme
 {
     // Chỉ tạo và vẽ control. Các hàm trong file này không gửi mạng hay đọc database.
-    public static readonly Color Accent = Color.FromArgb(68, 83, 212);
-    public static readonly Color AccentSoft = Color.FromArgb(237, 240, 255);
-    public static readonly Color Surface = Color.FromArgb(245, 247, 251);
-    public static readonly Color Ink = Color.FromArgb(29, 38, 60);
-    public static readonly Color Muted = Color.FromArgb(92, 104, 127);
-    public static readonly Color Line = Color.FromArgb(225, 230, 240);
+    public static readonly Color Accent = Color.FromArgb(74, 55, 40);
+    public static readonly Color AccentHover = Color.FromArgb(58, 42, 30);
+    public static readonly Color AccentPressed = Color.FromArgb(46, 33, 23);
+    public static readonly Color AccentSoft = Color.FromArgb(241, 233, 222);
+    public static readonly Color Surface = Color.FromArgb(246, 241, 233);
+    public static readonly Color SurfaceSubtle = Color.FromArgb(251, 248, 243);
+    public static readonly Color Card = Color.White;
+    public static readonly Color Ink = Color.FromArgb(47, 34, 24);
+    public static readonly Color Muted = Color.FromArgb(128, 111, 98);
+    public static readonly Color Line = Color.FromArgb(221, 210, 196);
+    public static readonly Color DisabledBg = Color.FromArgb(236, 230, 222);
+    public static readonly Color DisabledFg = Color.FromArgb(164, 151, 139);
+    public static readonly Color OnAccent = Color.FromArgb(250, 246, 240);
+    public static readonly Color OnAccentMuted = Color.FromArgb(224, 211, 196);
+    public static readonly Color AvatarBg = Color.FromArgb(241, 233, 222);
+    public static readonly Color AvatarBgSelected = Color.FromArgb(228, 214, 198);
+    public static readonly Color OnlineDot = Color.FromArgb(45, 138, 91);
+    public static readonly Color OfflineDot = Color.FromArgb(176, 165, 154);
 
     public static Button CreateButton(string text, EventHandler? click = null, bool primary = false)
     {
         var button = new RoundedButton(primary) {
-            Text = text, AutoSize = true, MinimumSize = new Size(0, 36), Padding = new Padding(12, 5, 12, 5),
-            Cursor = Cursors.Hand, Margin = new Padding(0, 0, 8, 0), AccessibleName = text
+            Text = text, AutoSize = true, MinimumSize = new Size(0, 36), Padding = new Padding(14, 5, 14, 5),
+            Cursor = Cursors.Hand, Margin = new Padding(0, 0, 8, 0), AccessibleName = text,
+            Font = new Font("Segoe UI", 9.5F, primary ? FontStyle.Bold : FontStyle.Regular)
         };
         if (click is not null) button.Click += click;
         return button;
@@ -33,12 +47,18 @@ internal static class UiTheme
         Font = new Font("Segoe UI", 9), MaximumSize = new Size(520, 0), AccessibleName = text
     };
 
+    public static Label CreateBadge(string text) => new() {
+        Text = text, AutoSize = true, BackColor = AccentSoft, ForeColor = Accent,
+        Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+        Padding = new Padding(12, 5, 12, 5), TextAlign = ContentAlignment.MiddleCenter
+    };
+
     public static ListView CreateList(params (string Title, int Width)[] columns)
     {
         var list = new ContactList {
             Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false,
             HideSelection = false, ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.None,
-            BorderStyle = BorderStyle.None, BackColor = Color.White, Font = new Font("Segoe UI", 10)
+            BorderStyle = BorderStyle.None, BackColor = Card, Font = new Font("Segoe UI", 10)
         };
         foreach (var column in columns) list.Columns.Add(column.Title, column.Width);
         return list;
@@ -46,29 +66,26 @@ internal static class UiTheme
 
     public static Control CreateTabs(TabControl tabs)
     {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Color.White, Margin = Padding.Empty };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Card, Margin = Padding.Empty };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var navigation = new FlowLayoutPanel { Name = tabs.Name + "Navigation", Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, BackColor = Color.White, Margin = new Padding(0, 0, 0, 8) };
+        var navigation = new FlowLayoutPanel { Name = tabs.Name + "Navigation", Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, BackColor = Card, Margin = new Padding(0, 0, 0, 8) };
         for (var index = 0; index < tabs.TabCount; index++)
         {
             var pageIndex = index;
-            var choice = new RadioButton {
+            var choice = new RoundedTabButton {
                 Text = tabs.TabPages[index].Text, AccessibleName = tabs.TabPages[index].Text,
                 Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat, AutoSize = true,
                 UseVisualStyleBackColor = false,
-                Padding = new Padding(12, 7, 12, 7), Margin = new Padding(0, 0, 4, 0),
-                Cursor = Cursors.Hand, Checked = index == tabs.SelectedIndex, TextAlign = ContentAlignment.MiddleCenter
+                Padding = new Padding(14, 7, 14, 7), Margin = new Padding(0, 0, 6, 0),
+                Cursor = Cursors.Hand, Checked = index == tabs.SelectedIndex, TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Segoe UI", 9.5F, index == tabs.SelectedIndex ? FontStyle.Bold : FontStyle.Regular)
             };
             choice.FlatAppearance.BorderSize = 0;
-            choice.FlatAppearance.CheckedBackColor = AccentSoft;
-            choice.FlatAppearance.MouseOverBackColor = Surface;
-            choice.ForeColor = choice.Checked ? Accent : Muted;
-            choice.BackColor = choice.Checked ? AccentSoft : Color.White;
             choice.CheckedChanged += (_, _) => {
-                choice.ForeColor = choice.Checked ? Accent : Muted;
-                choice.BackColor = choice.Checked ? AccentSoft : Color.White;
+                choice.Font = new Font("Segoe UI", 9.5F, choice.Checked ? FontStyle.Bold : FontStyle.Regular);
+                choice.Invalidate();
                 if (choice.Checked) tabs.SelectedIndex = pageIndex;
             };
             navigation.Controls.Add(choice);
@@ -87,9 +104,101 @@ internal static class UiTheme
 
     public static FlowLayoutPanel CreateActions(params Control[] controls)
     {
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 8, 0, 0) };
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 8, 0, 0), BackColor = Color.Transparent };
         panel.Controls.AddRange(controls);
         return panel;
+    }
+
+    public static void StyleRoundedPanel(Panel panel, Color borderColor, int radius = 14)
+    {
+        void UpdateRegion()
+        {
+            if (panel.Width <= 2 || panel.Height <= 2) return;
+            using var path = RoundedPath(new Rectangle(0, 0, panel.Width, panel.Height), radius * panel.DeviceDpi / 96);
+            var previous = panel.Region;
+            panel.Region = new Region(path);
+            previous?.Dispose();
+        }
+        panel.SizeChanged += (_, _) => UpdateRegion();
+        panel.HandleCreated += (_, _) => UpdateRegion();
+        if (borderColor != Color.Transparent)
+        {
+            panel.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using var path = RoundedPath(new Rectangle(0, 0, panel.Width - 1, panel.Height - 1), radius * panel.DeviceDpi / 96);
+                using var pen = new Pen(borderColor);
+                e.Graphics.DrawPath(pen, path);
+            };
+        }
+        if (panel.IsHandleCreated) UpdateRegion();
+    }
+
+    public static void StyleRoundedButton(Button button, bool primary, int radius = 9)
+    {
+        button.FlatStyle = FlatStyle.Flat;
+        button.UseVisualStyleBackColor = false;
+        button.Cursor = Cursors.Hand;
+        button.FlatAppearance.BorderSize = primary ? 0 : 1;
+        button.FlatAppearance.BorderColor = primary ? Accent : Line;
+        button.FlatAppearance.MouseOverBackColor = primary ? AccentHover : AccentSoft;
+        button.FlatAppearance.MouseDownBackColor = primary ? AccentPressed : Line;
+
+        void UpdateColors()
+        {
+            if (!button.Enabled)
+            {
+                button.BackColor = DisabledBg;
+                button.ForeColor = DisabledFg;
+            }
+            else if (primary)
+            {
+                button.BackColor = Accent;
+                button.ForeColor = OnAccent;
+            }
+            else
+            {
+                button.BackColor = Card;
+                button.ForeColor = Ink;
+            }
+        }
+
+        void UpdateRegion()
+        {
+            if (button.Width <= 2 || button.Height <= 2) return;
+            using var path = RoundedPath(new Rectangle(0, 0, button.Width, button.Height), radius * button.DeviceDpi / 96);
+            var previous = button.Region;
+            button.Region = new Region(path);
+            previous?.Dispose();
+        }
+
+        button.EnabledChanged += (_, _) => UpdateColors();
+        button.SizeChanged += (_, _) => UpdateRegion();
+        button.HandleCreated += (_, _) => UpdateRegion();
+        if (!primary)
+        {
+            button.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using var path = RoundedPath(new Rectangle(0, 0, button.Width - 1, button.Height - 1), radius * button.DeviceDpi / 96);
+                using var pen = new Pen(Line);
+                e.Graphics.DrawPath(pen, path);
+            };
+        }
+        UpdateColors();
+        if (button.IsHandleCreated) UpdateRegion();
+    }
+
+    internal static Color ResolveHostBackColor(Control? parent)
+    {
+        var current = parent;
+        while (current is not null)
+        {
+            if (current is RoundedPanel rounded) return rounded.FillColor;
+            if (current.BackColor != Color.Transparent && current.BackColor.A == 255) return current.BackColor;
+            current = current.Parent;
+        }
+        return Card;
     }
 
     internal static GraphicsPath RoundedPath(Rectangle bounds, int radius)
@@ -124,45 +233,98 @@ internal sealed class PageTabs : TabControl
     public override Rectangle DisplayRectangle => ClientRectangle;
 }
 
-internal sealed class RoundedButton : Button
+internal sealed class RoundedTabButton : RadioButton
 {
-    private readonly bool _primary;
     private bool _hover;
-    public RoundedButton(bool primary)
+    public RoundedTabButton()
     {
-        _primary = primary;
-        FlatStyle = FlatStyle.Flat;
-        FlatAppearance.BorderSize = 0;
-        UseVisualStyleBackColor = false;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
     }
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        e.Graphics.Clear(Parent?.BackColor ?? Color.White);
+        e.Graphics.Clear(UiTheme.ResolveHostBackColor(Parent));
         var bounds = new Rectangle(1, 1, Width - 3, Height - 3);
-        using var path = UiTheme.RoundedPath(bounds, 9 * DeviceDpi / 96);
-        Color background = Color.White;
+        using var path = UiTheme.RoundedPath(bounds, 8 * DeviceDpi / 96);
+        Color background = Checked ? UiTheme.AccentSoft : (_hover ? UiTheme.Surface : UiTheme.Card);
+        Color textColor = Checked ? UiTheme.Accent : UiTheme.Muted;
+        using var fill = new SolidBrush(background);
+        e.Graphics.FillPath(fill, path);
+        if (Checked)
+        {
+            using var border = new Pen(UiTheme.Line);
+            e.Graphics.DrawPath(border, path);
+        }
+        TextRenderer.DrawText(e.Graphics, Text, Font, bounds, textColor,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(bounds, -4, -4));
+    }
+}
+
+internal sealed class RoundedButton : Button
+{
+    private bool _primary;
+    private bool _hover;
+    private bool _pressed;
+
+    [DefaultValue(false)]
+    public bool IsPrimary
+    {
+        get => _primary;
+        set { _primary = value; Invalidate(); }
+    }
+
+    [DefaultValue(9)]
+    public int CornerRadius { get; set; } = 9;
+
+    public RoundedButton() : this(false) { }
+
+    public RoundedButton(bool primary)
+    {
+        _primary = primary;
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        UseVisualStyleBackColor = false;
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs mevent) { if (mevent.Button == MouseButtons.Left) { _pressed = true; Invalidate(); } base.OnMouseDown(mevent); }
+    protected override void OnMouseUp(MouseEventArgs mevent) { _pressed = false; Invalidate(); base.OnMouseUp(mevent); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        e.Graphics.Clear(UiTheme.ResolveHostBackColor(Parent));
+        var bounds = new Rectangle(1, 1, Width - 3, Height - 3);
+        using var path = UiTheme.RoundedPath(bounds, CornerRadius * DeviceDpi / 96);
+        Color background = UiTheme.Card;
         Color textColor = UiTheme.Ink;
+        Color borderColor = UiTheme.Line;
         if (!Enabled)
         {
-            background = Color.FromArgb(235, 238, 245);
-            textColor = UiTheme.Muted;
+            background = UiTheme.DisabledBg;
+            textColor = UiTheme.DisabledFg;
+            borderColor = UiTheme.Line;
         }
         else if (_primary)
         {
-            background = UiTheme.Accent;
-            if (_hover) background = Color.FromArgb(53, 65, 181);
-            textColor = Color.White;
+            background = _pressed ? UiTheme.AccentPressed : (_hover ? UiTheme.AccentHover : UiTheme.Accent);
+            textColor = UiTheme.OnAccent;
+            borderColor = background;
+        }
+        else if (_pressed)
+        {
+            background = UiTheme.Line;
         }
         else if (_hover)
         {
             background = UiTheme.AccentSoft;
         }
         using var fill = new SolidBrush(background);
-        using var border = new Pen(_primary && Enabled ? background : UiTheme.Line);
+        using var border = new Pen(borderColor);
         e.Graphics.FillPath(fill, path);
         e.Graphics.DrawPath(border, path);
         TextRenderer.DrawText(e.Graphics, Text, Font, bounds, textColor,
@@ -191,10 +353,15 @@ internal sealed class ContactList : ListView
         var bounds = new Rectangle(2, e.Bounds.Top + ScalePixels(3), ClientSize.Width - 5, e.Bounds.Height - ScalePixels(6));
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var path = UiTheme.RoundedPath(bounds, ScalePixels(10));
-        using var fill = new SolidBrush(e.Item.Selected ? UiTheme.AccentSoft : Color.White);
+        using var fill = new SolidBrush(e.Item.Selected ? UiTheme.AccentSoft : UiTheme.Card);
         e.Graphics.FillPath(fill, path);
+        if (e.Item.Selected)
+        {
+            using var border = new Pen(UiTheme.Line);
+            e.Graphics.DrawPath(border, path);
+        }
         var avatar = new Rectangle(bounds.Left + ScalePixels(10), bounds.Top + (bounds.Height - ScalePixels(36)) / 2, ScalePixels(36), ScalePixels(36));
-        using var avatarFill = new SolidBrush(e.Item.Selected ? Color.FromArgb(215, 222, 255) : Color.FromArgb(237, 241, 248));
+        using var avatarFill = new SolidBrush(e.Item.Selected ? UiTheme.AvatarBgSelected : UiTheme.AvatarBg);
         e.Graphics.FillEllipse(avatarFill, avatar);
         TextRenderer.DrawText(e.Graphics, e.Item.Tag is GroupSummary ? "#" : UiTheme.Initials(e.Item.Text), Font, avatar, UiTheme.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         UserSummary? person = e.Item.Tag as UserSummary;
@@ -203,8 +370,8 @@ internal sealed class ContactList : ListView
         if (person is not null)
         {
             var dot = new Rectangle(avatar.Right - ScalePixels(9), avatar.Bottom - ScalePixels(9), ScalePixels(10), ScalePixels(10));
-            using var presence = new SolidBrush(person.IsOnline ? Color.FromArgb(22, 139, 100) : Color.FromArgb(155, 164, 181));
-            using var outline = new Pen(Color.White, ScalePixels(2));
+            using var presence = new SolidBrush(person.IsOnline ? UiTheme.OnlineDot : UiTheme.OfflineDot);
+            using var outline = new Pen(UiTheme.Card, ScalePixels(2));
             e.Graphics.FillEllipse(presence, dot);
             e.Graphics.DrawEllipse(outline, dot);
         }
@@ -228,15 +395,29 @@ internal sealed class ContactList : ListView
 
 internal sealed class RoundedPanel : Panel
 {
-    [System.ComponentModel.DefaultValue(typeof(Color), "White")]
+    [DefaultValue(typeof(Color), "White")]
     public Color FillColor { get; set; } = Color.White;
+
+    [DefaultValue(typeof(Color), "Transparent")]
+    public Color BorderColor { get; set; } = Color.Transparent;
+
+    [DefaultValue(14)]
+    public int CornerRadius { get; set; } = 14;
+
     public RoundedPanel() { DoubleBuffered = true; BackColor = Color.Transparent; }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var path = UiTheme.RoundedPath(new Rectangle(0, 0, Width - 1, Height - 1), 14 * DeviceDpi / 96);
+        var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+        using var path = UiTheme.RoundedPath(rect, CornerRadius * DeviceDpi / 96);
         using var fill = new SolidBrush(FillColor);
         e.Graphics.FillPath(fill, path);
+        if (BorderColor != Color.Transparent)
+        {
+            using var border = new Pen(BorderColor);
+            e.Graphics.DrawPath(border, path);
+        }
         base.OnPaint(e);
     }
 }

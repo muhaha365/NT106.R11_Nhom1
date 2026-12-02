@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text.Json;
 using ChatApp.Shared;
 using ChatApp.Shared.Contracts;
@@ -33,10 +34,19 @@ public partial class MainForm : Form
         _protocol = protocol;
         _currentUser = currentUser;
         InitializeComponent();
+        BuildConversationArea();
         _friends = new FriendsPanel(protocol) { Dock = DockStyle.Fill, Name = "friendsPanel" };
         _groups = new GroupChatPanel(protocol) { Dock = DockStyle.Fill, Name = "groupChatPanel" };
         friendsHost.Controls.Add(_friends);
         groupsHost.Controls.Add(_groups);
+        if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
+        {
+            UiTheme.StyleRoundedPanel(friendsHost, UiTheme.Line, 14);
+            UiTheme.StyleRoundedPanel(rightHost, UiTheme.Line, 14);
+            UiTheme.StyleRoundedButton(button1, true, 9);
+            UiTheme.StyleRoundedButton(btnDisconnect, false, 9);
+            UiTheme.StyleRoundedButton(btnLogout, false, 9);
+        }
         _friends.FriendSelected += OnFriendSelected;
         _protocol.EventReceived += OnPacket;
         _protocol.Disconnected += OnDisconnected;
@@ -44,6 +54,47 @@ public partial class MainForm : Form
         UpdateConnectionState();
         if (_currentUser != null)
             SetStatus("Đã đăng nhập. Chọn bạn bè hoặc nhóm để bắt đầu.");
+    }
+
+    private void BuildConversationArea()
+    {
+        var conversationTabs = new PageTabs { Name = "conversationTabs", Dock = DockStyle.Fill };
+        var groupsTab = new TabPage("Chat nhóm") { BackColor = UiTheme.Card, Padding = new Padding(6), Name = "groupsTab" };
+        groupsHost = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Card };
+        groupsTab.Controls.Add(groupsHost);
+
+        var demoTab = new TabPage("Chat chung (demo)") { BackColor = UiTheme.Card, Padding = new Padding(10), Name = "demoTab" };
+        var demoLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = UiTheme.Card };
+        demoLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        demoLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        demoLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        demoLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+        demoLayout.Controls.Add(UiTheme.CreateHint("Tin nhắn ở đây được gửi tới mọi kết nối trong bản demo hiện tại."), 0, 0);
+        rtbChat = new RichTextBox { Name = "legacyMessages", Dock = DockStyle.Fill, ReadOnly = true, BackColor = UiTheme.SurfaceSubtle, ForeColor = UiTheme.Ink, BorderStyle = BorderStyle.FixedSingle, DetectUrls = false };
+        demoLayout.Controls.Add(rtbChat, 0, 1);
+
+        var composer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 10, 0, 0), BackColor = UiTheme.Card };
+        composer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        composer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+        txtMessage = new TextBox { Name = "legacyMessageBox", Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink, BorderStyle = BorderStyle.FixedSingle, AccessibleName = "Nội dung tin nhắn demo", Margin = new Padding(0, 0, 8, 0) };
+        txtMessage.KeyDown += DemoMessage_KeyDown;
+        btn_send = UiTheme.CreateButton("Gửi", btn_send_Click, true);
+        btn_send.Name = "sendLegacyButton";
+        btn_send.Dock = DockStyle.Fill;
+        btn_send.Margin = Padding.Empty;
+        composer.Controls.Add(txtMessage, 0, 0);
+        composer.Controls.Add(btn_send, 1, 0);
+        demoLayout.Controls.Add(composer, 0, 2);
+        demoTab.Controls.Add(demoLayout);
+
+        conversationTabs.TabPages.Add(groupsTab);
+        conversationTabs.TabPages.Add(demoTab);
+        rightHost.Controls.Add(UiTheme.CreateTabs(conversationTabs));
+    }
+
+    private void btnDisconnect_Click(object? sender, EventArgs e)
+    {
+        _protocol.Disconnect();
     }
 
     private async void MainForm_Shown(object? sender, EventArgs e)
