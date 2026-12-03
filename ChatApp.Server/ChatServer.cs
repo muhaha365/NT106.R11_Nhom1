@@ -346,7 +346,17 @@ public class ChatServer
             message = "Server chưa gửi được lời mời. Hãy thử lại sau.";
         }
 
-        await ReplyAsync(client, packet, result, code, message, ct);
+        try
+        {
+            await ReplyAsync(client, packet, result, code, message, ct);
+        }
+        finally
+        {
+            if (result?.Friendship is FriendshipSummary friendship)
+            {
+                await NotifyFriendChangedAsync(friendship.UserReceive, ct);
+            }
+        }
     }
     private async Task HandleFriendListAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
     {
