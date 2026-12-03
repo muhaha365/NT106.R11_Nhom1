@@ -17,3 +17,4 @@ public sealed record UserSearchRequest(string Query, int Limit = 50, int? AfterI
 public sealed record FriendAddRequest(int UserId);
 public sealed record FriendListRequest(string Status, int Limit = 50, int? AfterId = null);
 public sealed record FriendRespondRequest(int UserId, bool? Accept);
+public sealed record FriendRemoveRequest(int UserId);
