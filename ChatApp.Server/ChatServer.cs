@@ -144,6 +144,11 @@ public class ChatServer
                     await HandleFriendRespondAsync(sender, packet, sender.UserId.Value, ct);
                     continue;
                 }
+                if (packet.Type == "friend.remove.request")
+                {
+                    await HandleFriendRemoveAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
                 if (isRequest)
                 {
                     await ReplyAsync(
