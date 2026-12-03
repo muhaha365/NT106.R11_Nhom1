@@ -149,6 +149,31 @@ public class ChatServer
                     await HandleFriendRemoveAsync(sender, packet, sender.UserId.Value, ct);
                     continue;
                 }
+                if (packet.Type == "group.create.request")
+                {
+                    await HandleGroupCreateAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
+                if (packet.Type == "group.list.request")
+                {
+                    await HandleGroupListAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
+                if (packet.Type == "group.members.request")
+                {
+                    await HandleGroupMembersAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
+                if (packet.Type == "group.member.add.request")
+                {
+                    await HandleGroupMemberAddAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
+                if (packet.Type == "group.member.remove.request")
+                {
+                    await HandleGroupMemberRemoveAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
                 if (isRequest)
                 {
                     await ReplyAsync(
@@ -268,6 +293,70 @@ public class ChatServer
         {
             Console.Error.WriteLine(
                 $"Không gửi được cập nhật bạn bè tới user {userId}: {ex.Message}");
+        }
+    }
+
+    // Đẩy sự kiện group.changed.event tới danh sách thành viên đang online (để UI tự cập nhật nhóm realtime).
+    private async Task NotifyGroupChangedAsync(
+        IEnumerable<int> recipientIds,
+        int groupId,
+        string action,
+        int? userId,
+        GroupSummary group,
+        CancellationToken ct)
+    {
+        var receivers = new List<(int UserId, ConnectedClient Client)>();
+        var seen = new HashSet<int>();
+
+        // Lấy danh sách kết nối đang online trong khóa _sessionlock để tránh xung đột đa luồng.
+        lock (_sessionlock)
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            foreach (int recipientId in recipientIds)
+            {
+                if (!seen.Add(recipientId))
+                {
+                    continue;
+                }
+                if (_onlineUsers.TryGetValue(recipientId, out var client)
+                    && client.SessionExpiresAt.HasValue
+                    && client.SessionExpiresAt.Value > now)
+                {
+                    receivers.Add((recipientId, client));
+                }
+            }
+        }
+
+        if (receivers.Count == 0)
+        {
+            return;
+        }
+
+        // Gói event không có RequestId; payload khớp với GroupChatPanel.HandleEvent ở phía Client.
+        var packet = new Packet
+        {
+            Type = "group.changed.event",
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                GroupId = groupId,
+                Action = action,
+                UserId = userId,
+                Group = group
+            })
+        };
+
+        // Gửi từng kết nối ngoài lock để tránh giữ lock khi đang chờ I/O mạng.
+        foreach (var (recipientId, receiver) in receivers)
+        {
+            try
+            {
+                await receiver.SendPacketAsync(packet, ct);
+            }
+            catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+            {
+                Console.Error.WriteLine(
+                    $"Không gửi được cập nhật nhóm {groupId} tới user {recipientId}: {ex.Message}");
+            }
         }
     }
     private void ReleaseSession(ConnectedClient client)
@@ -556,6 +645,397 @@ public class ChatServer
             if(result?.UserId != null)
             {
                 await NotifyFriendChangedAsync(result.UserId, ct);   
+            }
+        }
+    }
+
+    // Xử lý yêu cầu tạo nhóm mới (group.create.request).
+    private async Task HandleGroupCreateAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin tạo nhóm không hợp lệ.", ct);
+            return;
+        }
+
+        GroupResult? result = null;
+        int[]? memberIdsToNotify = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<GroupCreateRequest>();
+            if (request == null || request.MemberIds == null)
+            {
+                throw new JsonException("Thiếu dữ liệu tạo nhóm.");
+            }
+
+            // Lưu nhóm vào Firestore trong 1 transaction và nhận lại thông tin nhóm + danh sách thành viên.
+            var (group, savedMembers) = await _database.CreateGroupAsync(
+                me, request.GroupName, request.MemberIds, ct);
+
+            result = new GroupResult(group);
+            memberIdsToNotify = savedMembers;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu tạo nhóm không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "Tên nhóm hoặc danh sách thành viên không hợp lệ.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "GROUP_FULL")
+        {
+            code = ex.Message;
+            message = "Nhóm tối đa 20 thành viên tính cả chủ nhóm.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_AUTHENTICATED")
+        {
+            code = ex.Message;
+            message = "Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FOUND")
+        {
+            code = ex.Message;
+            message = "Có thành viên được chọn không tồn tại.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FRIENDS")
+        {
+            code = ex.Message;
+            message = "Chỉ có thể thêm bạn bè đã chấp nhận vào nhóm.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Tạo nhóm thất bại: {ex.GetType().Name}: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa tạo được nhóm. Hãy thử lại sau.";
+        }
+
+        // Trả kết quả cho người tạo trước, sau đó thông báo tới các thành viên khác đang online.
+        try
+        {
+            await ReplyAsync(client, packet, result, code, message, ct);
+        }
+        finally
+        {
+            if (result?.Group is GroupSummary createdGroup && memberIdsToNotify is not null)
+            {
+                await NotifyGroupChangedAsync(
+                    memberIdsToNotify.Where(id => id != me),
+                    createdGroup.Id,
+                    "created",
+                    null,
+                    createdGroup,
+                    ct);
+            }
+        }
+    }
+
+    // Xử lý yêu cầu tải danh sách nhóm của user hiện tại (group.list.request).
+    private async Task HandleGroupListAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin tải danh sách nhóm không hợp lệ.", ct);
+            return;
+        }
+
+        PageResult<GroupSummary>? result = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<GroupListRequest>();
+            if (request == null)
+            {
+                throw new JsonException("Thiếu dữ liệu tải danh sách nhóm.");
+            }
+
+            result = await _database.ListGroupsAsync(
+                me, request.Limit, request.AfterId, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu tải danh sách nhóm không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "Thông tin phân trang danh sách nhóm không hợp lệ.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Tải danh sách nhóm thất bại: {ex.GetType().Name}: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa tải được danh sách nhóm. Hãy thử lại sau.";
+        }
+
+        await ReplyAsync(client, packet, result, code, message, ct);
+    }
+
+    // Xử lý yêu cầu xem danh sách thành viên nhóm (group.members.request).
+    private async Task HandleGroupMembersAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin tải thành viên nhóm không hợp lệ.", ct);
+            return;
+        }
+
+        PageResult<UserSummary>? result = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<GroupMembersRequest>();
+            if (request == null)
+            {
+                throw new JsonException("Thiếu dữ liệu tải thành viên nhóm.");
+            }
+
+            var page = await _database.ListGroupMembersAsync(
+                me, request.GroupId, request.Limit, request.AfterId, ct);
+
+            // Gắn trạng thái IsOnline theo danh sách kết nối thực tế trên Server.
+            var items = new List<UserSummary>(page.Items.Count);
+            lock (_sessionlock)
+            {
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                foreach (var user in page.Items)
+                {
+                    bool isOnline = _onlineUsers.TryGetValue(user.Id, out var connection)
+                        && connection.SessionExpiresAt.HasValue
+                        && connection.SessionExpiresAt.Value > now;
+
+                    items.Add(user with { IsOnline = isOnline });
+                }
+            }
+
+            result = new PageResult<UserSummary>(items, page.NextAfterId);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu tải thành viên nhóm không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "ID nhóm hoặc thông tin phân trang không hợp lệ.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "FORBIDDEN")
+        {
+            code = ex.Message;
+            message = "Nhóm không tồn tại hoặc bạn không phải thành viên của nhóm này.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Tải thành viên nhóm thất bại: {ex.GetType().Name}: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa tải được danh sách thành viên. Hãy thử lại sau.";
+        }
+
+        await ReplyAsync(client, packet, result, code, message, ct);
+    }
+
+    // Xử lý yêu cầu thêm bạn bè vào nhóm (group.member.add.request).
+    private async Task HandleGroupMemberAddAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin thêm thành viên không hợp lệ.", ct);
+            return;
+        }
+
+        GroupMemberResult? result = null;
+        GroupSummary? updatedGroup = null;
+        int[]? membersToNotify = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<GroupMemberAddRequest>();
+            if (request == null)
+            {
+                throw new JsonException("Thiếu dữ liệu thêm thành viên.");
+            }
+
+            var (group, members) = await _database.AddGroupMemberAsync(
+                me, request.GroupId, request.UserId, ct);
+
+            result = new GroupMemberResult(group.Id, request.UserId);
+            updatedGroup = group;
+            membersToNotify = members;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu thêm thành viên không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "ID nhóm hoặc ID người dùng không hợp lệ.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "FORBIDDEN")
+        {
+            code = ex.Message;
+            message = "Chỉ chủ nhóm mới có quyền thêm thành viên.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "ALREADY_MEMBER")
+        {
+            code = ex.Message;
+            message = "Người này đã là thành viên của nhóm.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "GROUP_FULL")
+        {
+            code = ex.Message;
+            message = "Nhóm đã đạt tối đa 20 thành viên.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FOUND")
+        {
+            code = ex.Message;
+            message = "Không tìm thấy người dùng cần thêm.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FRIENDS")
+        {
+            code = ex.Message;
+            message = "Chỉ có thể thêm bạn bè đã chấp nhận vào nhóm.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Thêm thành viên nhóm thất bại: {ex.GetType().Name}: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa thêm được thành viên. Hãy thử lại sau.";
+        }
+
+        // Trả kết quả cho chủ nhóm trước, rồi báo event member_added tới các thành viên khác đang online.
+        try
+        {
+            await ReplyAsync(client, packet, result, code, message, ct);
+        }
+        finally
+        {
+            if (result is not null && updatedGroup is not null && membersToNotify is not null)
+            {
+                await NotifyGroupChangedAsync(
+                    membersToNotify.Where(id => id != me),
+                    updatedGroup.Id,
+                    "member_added",
+                    result.UserId,
+                    updatedGroup,
+                    ct);
+            }
+        }
+    }
+
+    // Xử lý yêu cầu xóa thành viên khỏi nhóm (group.member.remove.request).
+    private async Task HandleGroupMemberRemoveAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin xóa thành viên không hợp lệ.", ct);
+            return;
+        }
+
+        GroupMemberResult? result = null;
+        GroupSummary? updatedGroup = null;
+        int[]? remainingMembers = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<GroupMemberRemoveRequest>();
+            if (request == null)
+            {
+                throw new JsonException("Thiếu dữ liệu xóa thành viên.");
+            }
+
+            var (group, remaining) = await _database.RemoveGroupMemberAsync(
+                me, request.GroupId, request.UserId, ct);
+
+            result = new GroupMemberResult(group.Id, request.UserId);
+            updatedGroup = group;
+            remainingMembers = remaining;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu xóa thành viên không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "Thông tin không hợp lệ hoặc không thể xóa chủ nhóm.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "FORBIDDEN")
+        {
+            code = ex.Message;
+            message = "Chỉ chủ nhóm mới có quyền xóa thành viên.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_MEMBER")
+        {
+            code = ex.Message;
+            message = "Người này hiện không phải là thành viên của nhóm.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Xóa thành viên nhóm thất bại: {ex.GetType().Name}: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa xóa được thành viên. Hãy thử lại sau.";
+        }
+
+        // Gửi event member_removed cho cả thành viên còn lại lẫn người vừa bị xóa (để UI tự ẩn nhóm).
+        try
+        {
+            await ReplyAsync(client, packet, result, code, message, ct);
+        }
+        finally
+        {
+            if (result is not null && updatedGroup is not null && remainingMembers is not null)
+            {
+                var recipients = remainingMembers.Append(result.UserId).Where(id => id != me);
+                await NotifyGroupChangedAsync(
+                    recipients,
+                    updatedGroup.Id,
+                    "member_removed",
+                    result.UserId,
+                    updatedGroup,
+                    ct);
             }
         }
     }
