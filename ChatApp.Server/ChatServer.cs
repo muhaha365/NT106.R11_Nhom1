@@ -134,6 +134,11 @@ public class ChatServer
                     await HandleFriendAddAsync(sender, packet, sender.UserId.Value, ct);
                     continue;
                 }
+                if (packet.Type == "friend.list.request")
+                {
+                    await HandleFriendListAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
                 if (isRequest)
                 {
                     await ReplyAsync(
@@ -300,6 +305,71 @@ public class ChatServer
             Console.Error.WriteLine($"Gửi lời mời thất bại: {ex.GetType().Name}: {ex.Message}");
             code = "INTERNAL_ERROR";
             message = "Server chưa gửi được lời mời. Hãy thử lại sau.";
+        }
+
+        await ReplyAsync(client, packet, result, code, message, ct);
+    }
+    private async Task HandleFriendListAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin tải danh sách không hợp lệ.", ct);
+            return;
+        }
+
+        PageResult<FriendEntry>? result = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<FriendListRequest>();
+            if (request == null)
+            {
+                throw new JsonException("Thiếu dữ liệu tải danh sách.");
+            }
+
+            var page = await _database.ListFriendsAsync(
+                me, request.Status, request.Limit, request.AfterId, ct);
+
+            var items = new List<FriendEntry>();
+            lock (_sessionlock)
+            {
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+
+                foreach (var entry in page.Items)
+                {
+                    bool isOnline = _onlineUsers.TryGetValue(entry.User.Id, out var connection)
+                        && connection.SessionExpiresAt.HasValue
+                        && connection.SessionExpiresAt.Value > now;
+
+                    var user = entry.User with { IsOnline = isOnline };
+                    items.Add(new FriendEntry(user, entry.Friendship));
+                }
+            }
+
+            result = new PageResult<FriendEntry>(items, page.NextAfterId);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu tải danh sách không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "Trạng thái hoặc thông tin phân trang không hợp lệ.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Tải danh sách bạn bè thất bại: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa tải được danh sách. Hãy thử lại sau.";
         }
 
         await ReplyAsync(client, packet, result, code, message, ct);
