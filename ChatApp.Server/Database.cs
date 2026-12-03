@@ -252,6 +252,40 @@ namespace ChatApp.Server
                 return null;
             }, cancellationToken: ct);
         }
+        public async Task RemoveFriendAsync(int me, int peerId, CancellationToken ct = default)
+        {
+            if (me <= 0 || peerId <= 0 || me == peerId)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            var friendshipRef = _db.Collection("friendship").Document(Pair(me, peerId));
+
+            await _db.RunTransactionAsync(async tx =>
+            {
+                var doc = await tx.GetSnapshotAsync(friendshipRef);
+                if (!doc.Exists)
+                {
+                    throw new InvalidOperationException("NOT_FRIENDS");
+                }
+
+                var friendship = ReadFriendship(doc);
+                bool iInvitedPeer = friendship.UserInvite == me && friendship.UserReceive == peerId;
+                bool peerInvitedMe = friendship.UserInvite == peerId && friendship.UserReceive == me;
+
+                if (!iInvitedPeer && !peerInvitedMe)
+                {
+                    throw new InvalidDataException("Dữ liệu quan hệ bạn bè không khớp với hai tài khoản.");
+                }
+
+                if (friendship.Status != "Accepted")
+                {
+                    throw new InvalidOperationException("NOT_FRIENDS");
+                }
+
+                tx.Delete(friendshipRef);
+            }, cancellationToken: ct);
+        }
         private async Task<SortedDictionary<int, FriendshipSummary>> ReadFriendshipsAsync(int me, string status, CancellationToken ct)
         {
             var friendships = _db.Collection("friendship");
