@@ -18,3 +18,12 @@ public sealed record FriendAddRequest(int UserId);
 public sealed record FriendListRequest(string Status, int Limit = 50, int? AfterId = null);
 public sealed record FriendRespondRequest(int UserId, bool? Accept);
 public sealed record FriendRemoveRequest(int UserId);
+
+// Yêu cầu tạo nhóm mới và tải danh sách nhóm mà người dùng đang tham gia.
+public sealed record GroupCreateRequest(string GroupName, int[] MemberIds);
+public sealed record GroupListRequest(int Limit = 50, int? AfterId = null);
+
+// Yêu cầu xem danh sách, thêm hoặc xóa thành viên trong nhóm.
+public sealed record GroupMembersRequest(int GroupId, int Limit = 50, int? AfterId = null);
+public sealed record GroupMemberAddRequest(int GroupId, int UserId);
+public sealed record GroupMemberRemoveRequest(int GroupId, int UserId);

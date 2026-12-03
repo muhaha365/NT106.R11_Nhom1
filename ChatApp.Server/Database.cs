@@ -36,6 +36,12 @@ namespace ChatApp.Server
         {
             return _db.Collection("users").Document(Key(id));
         }
+
+        // Trỏ nhanh tới document của một nhóm trong collection "groups".
+        private DocumentReference Group(int id)
+        {
+            return _db.Collection("groups").Document(Key(id));
+        }
         // Chạy ở mốc kiểm tra kết nối, không chạy cho mỗi tin nhắn.
         public async Task CheckConnectionAsync(CancellationToken ct = default)
         {
@@ -67,6 +73,17 @@ namespace ChatApp.Server
             DateTime createdAt = doc.GetValue<Timestamp>("CreatedAt").ToDateTime();
 
             return new FriendshipSummary(userInvite, userReceive, status, new DateTimeOffset(createdAt));
+        }
+
+        // Chuyển một document trên Firestore thành GroupSummary để trả về cho client.
+        private static GroupSummary ReadGroup(DocumentSnapshot doc)
+        {
+            int id = doc.GetValue<int>("Id");
+            string groupName = doc.GetValue<string>("GroupName");
+            int createdBy = doc.GetValue<int>("CreatedBy");
+            DateTime createdAt = doc.GetValue<Timestamp>("CreatedAt").ToDateTime();
+
+            return new GroupSummary(id, groupName, createdBy, new DateTimeOffset(createdAt));
         }
 
         public async Task<UserSummary?> GetUserAsync(int id, CancellationToken ct = default)
@@ -351,6 +368,321 @@ namespace ChatApp.Server
             }
 
             return new PageResult<FriendEntry>(items, null);
+        }
+
+        // Tạo nhóm mới trong 1 transaction Firestore (đảm bảo kiểm tra bạn bè và lưu nhóm nguyên tử).
+        public async Task<(GroupSummary Group, int[] MemberIds)> CreateGroupAsync(int me, string groupName, int[] memberIds, CancellationToken ct = default)
+        {
+            // 1. Kiểm tra dữ liệu đầu vào cơ bản.
+            if (me <= 0 || string.IsNullOrWhiteSpace(groupName) || memberIds == null)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            // Trim khoảng trắng hai đầu, đếm theo Unicode scalar (Rune) để emoji không bị tính thành 2 ký tự.
+            groupName = groupName.Trim();
+            int nameLength = groupName.EnumerateRunes().Count();
+            if (nameLength < 1 || nameLength > 100)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            foreach (char character in groupName)
+            {
+                if (char.IsControl(character))
+                {
+                    throw new InvalidOperationException("INVALID_REQUEST");
+                }
+            }
+
+            // Theo protocol: tối đa 20 thành viên tính cả chủ nhóm => danh sách mời tối đa 19 người.
+            if (memberIds.Length > 19)
+            {
+                throw new InvalidOperationException("GROUP_FULL");
+            }
+
+            // Kiểm tra từng ID được mời: phải > 0, không phải chính chủ nhóm, không bị trùng lặp.
+            var seenMembers = new HashSet<int>();
+            foreach (int memberId in memberIds)
+            {
+                if (memberId <= 0 || memberId == me || !seenMembers.Add(memberId))
+                {
+                    throw new InvalidOperationException("INVALID_REQUEST");
+                }
+            }
+
+            var counterRef = _db.Collection("counters").Document("groups");
+
+            // 2. Chạy transaction: lưu ý Firestore bắt buộc ĐỌC hết trước rồi mới GHI.
+            return await _db.RunTransactionAsync(async tx =>
+            {
+                // Kiểm tra hồ sơ người tạo nhóm còn tồn tại.
+                var creatorDoc = await tx.GetSnapshotAsync(User(me));
+                if (!creatorDoc.Exists)
+                {
+                    throw new InvalidOperationException("NOT_AUTHENTICATED");
+                }
+
+                // Kiểm tra từng thành viên được mời: phải tồn tại và đã là bạn bè (Accepted) với chủ nhóm.
+                foreach (int memberId in memberIds)
+                {
+                    var memberDoc = await tx.GetSnapshotAsync(User(memberId));
+                    if (!memberDoc.Exists)
+                    {
+                        throw new InvalidOperationException("NOT_FOUND");
+                    }
+
+                    var friendshipDoc = await tx.GetSnapshotAsync(
+                        _db.Collection("friendship").Document(Pair(me, memberId)));
+
+                    if (!friendshipDoc.Exists || friendshipDoc.GetValue<string>("Status") != "Accepted")
+                    {
+                        throw new InvalidOperationException("NOT_FRIENDS");
+                    }
+                }
+
+                // Lấy ID nhóm tiếp theo từ bộ đếm counters/groups.
+                var counter = await tx.GetSnapshotAsync(counterRef);
+                int newId = 1;
+                if (counter.Exists)
+                {
+                    newId = counter.GetValue<int>("LastId") + 1;
+                }
+
+                // Gộp chủ nhóm và các thành viên được mời thành mảng MemberIds (sắp xếp tăng dần cho gọn).
+                var allMembers = new List<int>(memberIds.Length + 1) { me };
+                allMembers.AddRange(memberIds);
+                allMembers.Sort();
+                int[] savedMembers = allMembers.ToArray();
+
+                DateTime utc = DateTime.UtcNow;
+
+                // Ghi cập nhật bộ đếm và tạo document nhóm mới trong collection "groups".
+                tx.Set(counterRef, new Dictionary<string, object>
+                {
+                    ["LastId"] = newId
+                });
+                tx.Create(Group(newId), new Dictionary<string, object>
+                {
+                    ["Id"] = newId,
+                    ["GroupName"] = groupName,
+                    ["CreatedBy"] = me,
+                    ["CreatedAt"] = Timestamp.FromDateTime(utc),
+                    ["MemberIds"] = savedMembers
+                });
+
+                var createdGroup = new GroupSummary(newId, groupName, me, new DateTimeOffset(utc));
+                return (createdGroup, savedMembers);
+            }, cancellationToken: ct);
+        }
+
+        // Lấy danh sách nhóm mà user hiện tại đang là thành viên, có phân trang theo AfterId tăng dần.
+        public async Task<PageResult<GroupSummary>> ListGroupsAsync(int me, int limit = 50, int? afterId = null, CancellationToken ct = default)
+        {
+            if (me <= 0 || limit < 1 || limit > 50 || (afterId.HasValue && afterId.Value <= 0))
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            // Tìm các nhóm có chứa ID của mình trong mảng MemberIds.
+            var snapshot = await _db.Collection("groups")
+                .WhereArrayContains("MemberIds", me)
+                .GetSnapshotAsync(ct);
+
+            // Đưa vào SortedDictionary theo Id để tự động sắp xếp tăng dần mà không cần tạo composite index.
+            var byGroupId = new SortedDictionary<int, GroupSummary>();
+            foreach (var doc in snapshot.Documents)
+            {
+                var group = ReadGroup(doc);
+                byGroupId[group.Id] = group;
+            }
+
+            var items = new List<GroupSummary>();
+            foreach (var pair in byGroupId)
+            {
+                int groupId = pair.Key;
+                if (afterId.HasValue && groupId <= afterId.Value)
+                {
+                    continue;
+                }
+
+                // Nếu đã đủ số phần tử của trang mà vẫn còn nhóm phía sau -> trả về con trỏ NextAfterId.
+                if (items.Count == limit)
+                {
+                    int lastId = items[items.Count - 1].Id;
+                    return new PageResult<GroupSummary>(items, lastId);
+                }
+
+                items.Add(pair.Value);
+            }
+
+            return new PageResult<GroupSummary>(items, null);
+        }
+
+        // Lấy danh sách thành viên của một nhóm (chỉ thành viên hiện tại mới được đọc), phân trang tăng theo User.Id.
+        public async Task<PageResult<UserSummary>> ListGroupMembersAsync(int me, int groupId, int limit = 50, int? afterId = null, CancellationToken ct = default)
+        {
+            if (me <= 0 || groupId <= 0 || limit < 1 || limit > 50 || (afterId.HasValue && afterId.Value <= 0))
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            // Đọc nhóm và kiểm tra quyền: nhóm không tồn tại hoặc mình không ở trong nhóm đều trả FORBIDDEN.
+            var groupDoc = await Group(groupId).GetSnapshotAsync(ct);
+            if (!groupDoc.Exists)
+            {
+                throw new InvalidOperationException("FORBIDDEN");
+            }
+
+            var memberIds = groupDoc.GetValue<int[]>("MemberIds");
+            if (!memberIds.Contains(me))
+            {
+                throw new InvalidOperationException("FORBIDDEN");
+            }
+
+            // Sắp xếp ID thành viên tăng dần (loại trùng nếu có) để phân trang theo AfterId ổn định.
+            var sortedIds = new SortedSet<int>(memberIds);
+            var items = new List<UserSummary>();
+
+            foreach (int memberId in sortedIds)
+            {
+                if (afterId.HasValue && memberId <= afterId.Value)
+                {
+                    continue;
+                }
+
+                if (items.Count == limit)
+                {
+                    int lastId = items[items.Count - 1].Id;
+                    return new PageResult<UserSummary>(items, lastId);
+                }
+
+                var user = await GetUserAsync(memberId, ct);
+                if (user == null)
+                {
+                    throw new InvalidDataException("Nhóm tham chiếu đến hồ sơ thành viên không tồn tại.");
+                }
+
+                items.Add(user);
+            }
+
+            return new PageResult<UserSummary>(items, null);
+        }
+
+        // Thêm một bạn bè (Accepted) vào nhóm; chỉ chủ nhóm được phép thực hiện, tối đa 20 thành viên.
+        public async Task<(GroupSummary Group, int[] MemberIds)> AddGroupMemberAsync(int me, int groupId, int userId, CancellationToken ct = default)
+        {
+            if (me <= 0 || groupId <= 0 || userId <= 0)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            var groupRef = Group(groupId);
+
+            return await _db.RunTransactionAsync(async tx =>
+            {
+                // 1. Đọc nhóm và kiểm tra quyền chủ nhóm.
+                var groupDoc = await tx.GetSnapshotAsync(groupRef);
+                if (!groupDoc.Exists)
+                {
+                    throw new InvalidOperationException("FORBIDDEN");
+                }
+
+                var group = ReadGroup(groupDoc);
+                var members = groupDoc.GetValue<int[]>("MemberIds");
+                if (group.CreatedBy != me || !members.Contains(me))
+                {
+                    throw new InvalidOperationException("FORBIDDEN");
+                }
+
+                // Kiểm tra đã là thành viên hay nhóm đã đầy (tối đa 20 người).
+                if (members.Contains(userId))
+                {
+                    throw new InvalidOperationException("ALREADY_MEMBER");
+                }
+
+                if (members.Length >= 20)
+                {
+                    throw new InvalidOperationException("GROUP_FULL");
+                }
+
+                // 2. Đọc hồ sơ người được thêm và kiểm tra quan hệ bạn bè Accepted.
+                var userDoc = await tx.GetSnapshotAsync(User(userId));
+                if (!userDoc.Exists)
+                {
+                    throw new InvalidOperationException("NOT_FOUND");
+                }
+
+                var friendshipDoc = await tx.GetSnapshotAsync(
+                    _db.Collection("friendship").Document(Pair(me, userId)));
+                if (!friendshipDoc.Exists || friendshipDoc.GetValue<string>("Status") != "Accepted")
+                {
+                    throw new InvalidOperationException("NOT_FRIENDS");
+                }
+
+                // 3. Cập nhật mảng MemberIds (sắp xếp tăng dần) lên Firestore.
+                var updated = new List<int>(members) { userId };
+                updated.Sort();
+                int[] savedMembers = updated.ToArray();
+
+                tx.Update(groupRef, "MemberIds", savedMembers);
+
+                return (group, savedMembers);
+            }, cancellationToken: ct);
+        }
+
+        // Xóa một thành viên khỏi nhóm; chỉ chủ nhóm được phép thực hiện và không thể xóa chính chủ nhóm.
+        public async Task<(GroupSummary Group, int[] RemainingMembers)> RemoveGroupMemberAsync(int me, int groupId, int userId, CancellationToken ct = default)
+        {
+            if (me <= 0 || groupId <= 0 || userId <= 0)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            var groupRef = Group(groupId);
+
+            return await _db.RunTransactionAsync(async tx =>
+            {
+                // 1. Đọc nhóm và kiểm tra quyền chủ nhóm.
+                var groupDoc = await tx.GetSnapshotAsync(groupRef);
+                if (!groupDoc.Exists)
+                {
+                    throw new InvalidOperationException("FORBIDDEN");
+                }
+
+                var group = ReadGroup(groupDoc);
+                var members = groupDoc.GetValue<int[]>("MemberIds");
+                if (group.CreatedBy != me || !members.Contains(me))
+                {
+                    throw new InvalidOperationException("FORBIDDEN");
+                }
+
+                // Không cho phép xóa chủ nhóm theo quy định V1.
+                if (userId == group.CreatedBy)
+                {
+                    throw new InvalidOperationException("INVALID_REQUEST");
+                }
+
+                if (!members.Contains(userId))
+                {
+                    throw new InvalidOperationException("NOT_MEMBER");
+                }
+
+                // 2. Loại userId khỏi mảng MemberIds và cập nhật Firestore.
+                var updated = new List<int>(members.Length - 1);
+                foreach (int memberId in members)
+                {
+                    if (memberId != userId)
+                    {
+                        updated.Add(memberId);
+                    }
+                }
+                int[] remainingMembers = updated.ToArray();
+
+                tx.Update(groupRef, "MemberIds", remainingMembers);
+
+                return (group, remainingMembers);
+            }, cancellationToken: ct);
         }
 
         public async Task<UserSummary> EnsureProfileAsync(string verifiedUid, string username, string displayName, CancellationToken ct = default)
