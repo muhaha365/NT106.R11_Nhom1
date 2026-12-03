@@ -383,8 +383,7 @@ public class ChatServer
     {
         if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
         {
-            await ReplyAsync(client, packet, null,
-                "INVALID_REQUEST", "Thông tin trả lời lời mời không hợp lệ.", ct);
+            await ReplyAsync(client, packet, null, "INVALID_REQUEST", "Thông tin trả lời lời mời không hợp lệ.", ct);
             return;
         }
 
@@ -439,6 +438,57 @@ public class ChatServer
             Console.Error.WriteLine($"Trả lời lời mời thất bại: {ex.Message}");
             code = "INTERNAL_ERROR";
             message = "Server chưa xử lý được lời mời. Hãy thử lại sau.";
+        }
+
+        await ReplyAsync(client, packet, result, code, message, ct);
+    }
+    private async Task HandleFriendRemoveAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null, "INVALID_REQUEST", "Thông tin xóa bạn không hợp lệ.", ct);
+            return;
+        }
+
+        UserIdResult? result = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<FriendRemoveRequest>();
+            if (request == null)
+            {
+                throw new JsonException("Thiếu thông tin người cần xóa.");
+            }
+
+            await _database.RemoveFriendAsync(me, request.UserId, ct);
+            result = new UserIdResult(request.UserId);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu xóa bạn không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "ID người cần xóa không hợp lệ.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FRIENDS")
+        {
+            code = ex.Message;
+            message = "Hai người hiện không phải là bạn.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Xóa bạn thất bại: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa xóa được bạn. Hãy thử lại sau.";
         }
 
         await ReplyAsync(client, packet, result, code, message, ct);
