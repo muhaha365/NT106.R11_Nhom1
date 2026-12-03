@@ -15,3 +15,4 @@ public sealed record UserIdResult(int UserId);
 public sealed record GroupMemberResult(int GroupId, int UserId);
 public sealed record UserSearchRequest(string Query, int Limit = 50, int? AfterId = null);
 public sealed record FriendAddRequest(int UserId);
+public sealed record FriendListRequest(string Status, int Limit = 50, int? AfterId = null);
