@@ -547,7 +547,17 @@ public class ChatServer
             message = "Server chưa xóa được bạn. Hãy thử lại sau.";
         }
 
-        await ReplyAsync(client, packet, result, code, message, ct);
+        try
+        {
+            await ReplyAsync(client, packet, result, code, message, ct);
+        }
+        finally
+        {
+            if(result?.UserId != null)
+            {
+                await NotifyFriendChangedAsync(result.UserId, ct);   
+            }
+        }
     }
     private async Task HandleUserSearchAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
     {
