@@ -214,6 +214,44 @@ namespace ChatApp.Server
                 return new FriendshipSummary(me, receiverId, "Pending", new DateTimeOffset(createdAt));
             }, cancellationToken: ct);
         }
+        public async Task<FriendshipSummary?> RespondToFriendRequestAsync(int me, int inviterId, bool accept, CancellationToken ct = default)
+        {
+            if (me <= 0 || inviterId <= 0 || me == inviterId)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            var friendshipRef = _db.Collection("friendship").Document(Pair(me, inviterId));
+
+            return await _db.RunTransactionAsync<FriendshipSummary?>(async tx =>
+            {
+                var doc = await tx.GetSnapshotAsync(friendshipRef);
+                if (!doc.Exists)
+                {
+                    throw new InvalidOperationException("NOT_FOUND");
+                }
+
+                var friendship = ReadFriendship(doc);
+                if (friendship.UserReceive != me || friendship.UserInvite != inviterId)
+                {
+                    throw new InvalidOperationException("FORBIDDEN");
+                }
+
+                if (friendship.Status != "Pending")
+                {
+                    throw new InvalidOperationException("REQUEST_NOT_PENDING");
+                }
+
+                if (accept)
+                {
+                    tx.Update(friendshipRef, "Status", "Accepted");
+                    return friendship with { Status = "Accepted" };
+                }
+
+                tx.Delete(friendshipRef);
+                return null;
+            }, cancellationToken: ct);
+        }
         private async Task<SortedDictionary<int, FriendshipSummary>> ReadFriendshipsAsync(int me, string status, CancellationToken ct)
         {
             var friendships = _db.Collection("friendship");
