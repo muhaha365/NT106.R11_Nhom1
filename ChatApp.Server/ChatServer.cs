@@ -241,6 +241,35 @@ public class ChatServer
             Payload = JsonSerializer.SerializeToElement(payload)
         }, ct);
     }
+    private async Task NotifyFriendChangedAsync(int userId, CancellationToken ct)
+    {
+        ConnectedClient? receiver;
+
+        lock (_sessionlock)
+        {
+            if (!_onlineUsers.TryGetValue(userId, out receiver)
+                || !receiver.SessionExpiresAt.HasValue
+                || receiver.SessionExpiresAt.Value <= DateTimeOffset.UtcNow)
+            {
+                return;
+            }
+        }
+
+        var packet = new Packet
+        {
+            Type = "friend.changed.event"
+        };
+
+        try
+        {
+            await receiver.SendPacketAsync(packet, ct);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            Console.Error.WriteLine(
+                $"Không gửi được cập nhật bạn bè tới user {userId}: {ex.Message}");
+        }
+    }
     private void ReleaseSession(ConnectedClient client)
     {
         lock(_sessionlock)
