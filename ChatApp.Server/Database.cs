@@ -244,6 +244,43 @@ namespace ChatApp.Server
 
             return byPeerId;
         }
+        public async Task<PageResult<FriendEntry>> ListFriendsAsync(int me, string status, int limit = 50, int? afterId = null, CancellationToken ct = default)
+        {
+            if (me <= 0 || (status != "Accepted" && status != "Pending")
+                || limit < 1 || limit > 100 || (afterId.HasValue && afterId.Value <= 0))
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            var byPeerId = await ReadFriendshipsAsync(me, status, ct);
+            var items = new List<FriendEntry>();
+
+            foreach (var pair in byPeerId)
+            {
+                int peerId = pair.Key;
+                if (afterId.HasValue && peerId <= afterId.Value)
+                {
+                    continue;
+                }
+
+                if (items.Count == limit)
+                {
+                    int lastId = items[items.Count - 1].User.Id;
+                    return new PageResult<FriendEntry>(items, lastId);
+                }
+
+                var user = await GetUserAsync(peerId, ct);
+                if (user == null)
+                {
+                    throw new InvalidDataException("Quan hệ bạn bè tham chiếu đến hồ sơ không tồn tại.");
+                }
+
+                items.Add(new FriendEntry(user, pair.Value));
+            }
+
+            return new PageResult<FriendEntry>(items, null);
+        }
+
         public async Task<UserSummary> EnsureProfileAsync(string verifiedUid, string username, string displayName, CancellationToken ct = default)
         {
             username = username.Trim().ToLowerInvariant();
