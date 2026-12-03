@@ -432,6 +432,7 @@ public class ChatServer
         }
 
         FriendshipResult? result = null;
+        int? inviterIdToNotify = null;
         string? code = null;
         string? message = null;
 
@@ -447,6 +448,7 @@ public class ChatServer
                 me, request.UserId, request.Accept.Value, ct);
 
             result = new FriendshipResult(friendship);
+            inviterIdToNotify = request.UserId;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -484,7 +486,17 @@ public class ChatServer
             message = "Server chưa xử lý được lời mời. Hãy thử lại sau.";
         }
 
-        await ReplyAsync(client, packet, result, code, message, ct);
+        try
+        {
+            await ReplyAsync(client, packet, result, code, message, ct);
+        }
+        finally
+        {
+            if (inviterIdToNotify.HasValue)
+            {
+                await NotifyFriendChangedAsync(inviterIdToNotify.Value, ct);
+            }
+        }
     }
     private async Task HandleFriendRemoveAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
     {
