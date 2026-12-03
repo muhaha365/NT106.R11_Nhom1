@@ -139,6 +139,11 @@ public class ChatServer
                     await HandleFriendListAsync(sender, packet, sender.UserId.Value, ct);
                     continue;
                 }
+                if (packet.Type == "friend.respond.request")
+                {
+                    await HandleFriendRespondAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
                 if (isRequest)
                 {
                     await ReplyAsync(
@@ -370,6 +375,70 @@ public class ChatServer
             Console.Error.WriteLine($"Tải danh sách bạn bè thất bại: {ex.Message}");
             code = "INTERNAL_ERROR";
             message = "Server chưa tải được danh sách. Hãy thử lại sau.";
+        }
+
+        await ReplyAsync(client, packet, result, code, message, ct);
+    }
+    private async Task HandleFriendRespondAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin trả lời lời mời không hợp lệ.", ct);
+            return;
+        }
+
+        FriendshipResult? result = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<FriendRespondRequest>();
+            if (request == null || !request.Accept.HasValue)
+            {
+                throw new JsonException("Thiếu lựa chọn trả lời lời mời.");
+            }
+
+            var friendship = await _database.RespondToFriendRequestAsync(
+                me, request.UserId, request.Accept.Value, ct);
+
+            result = new FriendshipResult(friendship);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Cần gửi lựa chọn chấp nhận hoặc từ chối hợp lệ.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "ID người mời không hợp lệ.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FOUND")
+        {
+            code = ex.Message;
+            message = "Lời mời này không còn tồn tại.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "FORBIDDEN")
+        {
+            code = ex.Message;
+            message = "Chỉ người nhận mới được trả lời lời mời này.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "REQUEST_NOT_PENDING")
+        {
+            code = ex.Message;
+            message = "Lời mời này đã được xử lý.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Trả lời lời mời thất bại: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa xử lý được lời mời. Hãy thử lại sau.";
         }
 
         await ReplyAsync(client, packet, result, code, message, ct);
