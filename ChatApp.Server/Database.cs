@@ -214,6 +214,36 @@ namespace ChatApp.Server
                 return new FriendshipSummary(me, receiverId, "Pending", new DateTimeOffset(createdAt));
             }, cancellationToken: ct);
         }
+        private async Task<SortedDictionary<int, FriendshipSummary>> ReadFriendshipsAsync(int me, string status, CancellationToken ct)
+        {
+            var friendships = _db.Collection("friendship");
+
+            var sent = await friendships
+                .WhereEqualTo("UserInvite", me)
+                .WhereEqualTo("Status", status)
+                .GetSnapshotAsync(ct);
+
+            var received = await friendships
+                .WhereEqualTo("UserReceive", me)
+                .WhereEqualTo("Status", status)
+                .GetSnapshotAsync(ct);
+
+            var byPeerId = new SortedDictionary<int, FriendshipSummary>();
+
+            foreach (var doc in sent.Documents)
+            {
+                var friendship = ReadFriendship(doc);
+                byPeerId[friendship.UserReceive] = friendship;
+            }
+
+            foreach (var doc in received.Documents)
+            {
+                var friendship = ReadFriendship(doc);
+                byPeerId[friendship.UserInvite] = friendship;
+            }
+
+            return byPeerId;
+        }
         public async Task<UserSummary> EnsureProfileAsync(string verifiedUid, string username, string displayName, CancellationToken ct = default)
         {
             username = username.Trim().ToLowerInvariant();
