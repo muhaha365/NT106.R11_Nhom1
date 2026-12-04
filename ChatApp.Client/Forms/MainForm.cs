@@ -11,7 +11,12 @@ public partial class MainForm : Form
 {
     private readonly ProtocolClient _protocol;
     private readonly FriendsPanel _friends;
+    private readonly DirectChatPanel _directChat;
     private readonly GroupChatPanel _groups;
+    private PageTabs? _conversationTabs;
+    private TabPage? _directTab;
+    private TabPage? _groupsTab;
+    private Panel? _directHost;
     private UserSummary? _currentUser;
     private bool _connecting;
     private bool _closing;
@@ -36,8 +41,10 @@ public partial class MainForm : Form
         InitializeComponent();
         BuildConversationArea();
         _friends = new FriendsPanel(protocol) { Dock = DockStyle.Fill, Name = "friendsPanel" };
+        _directChat = new DirectChatPanel(protocol) { Dock = DockStyle.Fill, Name = "directChatPanel" };
         _groups = new GroupChatPanel(protocol) { Dock = DockStyle.Fill, Name = "groupChatPanel" };
         friendsHost.Controls.Add(_friends);
+        _directHost?.Controls.Add(_directChat);
         groupsHost.Controls.Add(_groups);
         if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
         {
@@ -48,6 +55,7 @@ public partial class MainForm : Form
             UiTheme.StyleRoundedButton(btnLogout, false, 9);
         }
         _friends.FriendSelected += OnFriendSelected;
+        _friends.FriendsUpdated += _directChat.SyncPeerPresence;
         _protocol.EventReceived += OnPacket;
         _protocol.Disconnected += OnDisconnected;
         Shown += MainForm_Shown;
@@ -59,7 +67,15 @@ public partial class MainForm : Form
     private void BuildConversationArea()
     {
         var conversationTabs = new PageTabs { Name = "conversationTabs", Dock = DockStyle.Fill };
+        _conversationTabs = conversationTabs;
+
+        var directTab = new TabPage("Chat cá nhân") { BackColor = UiTheme.Card, Padding = new Padding(6), Name = "directTab" };
+        _directTab = directTab;
+        _directHost = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Card };
+        directTab.Controls.Add(_directHost);
+
         var groupsTab = new TabPage("Chat nhóm") { BackColor = UiTheme.Card, Padding = new Padding(6), Name = "groupsTab" };
+        _groupsTab = groupsTab;
         groupsHost = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Card };
         groupsTab.Controls.Add(groupsHost);
 
@@ -87,9 +103,24 @@ public partial class MainForm : Form
         demoLayout.Controls.Add(composer, 0, 2);
         demoTab.Controls.Add(demoLayout);
 
+        conversationTabs.TabPages.Add(directTab);
         conversationTabs.TabPages.Add(groupsTab);
         conversationTabs.TabPages.Add(demoTab);
+        conversationTabs.SelectedIndexChanged += ConversationTabs_SelectedIndexChanged;
         rightHost.Controls.Add(UiTheme.CreateTabs(conversationTabs));
+    }
+
+    private void ConversationTabs_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (_conversationTabs?.SelectedTab == _directTab && _directChat.ActivePeerId is int peerId)
+        {
+            _directChat.MarkCurrentPeerRead();
+            _friends.ClearUnread(peerId);
+        }
+        else if (_conversationTabs?.SelectedTab == _groupsTab)
+        {
+            _groups.ClearCurrentGroupUnread();
+        }
     }
 
     private void btnDisconnect_Click(object? sender, EventArgs e)
@@ -107,11 +138,17 @@ public partial class MainForm : Form
         string status = "Offline";
         if (user.IsOnline) status = "Đang online";
         SetStatus($"Đã chọn {user.DisplayName} (@{user.Username}) · {status}");
+        _directChat.SelectFriend(user);
+        if (_conversationTabs != null && _directTab != null)
+        {
+            _conversationTabs.SelectedTab = _directTab;
+        }
     }
 
     private async Task RefreshSessionAsync()
     {
         _friends.SetSession(_currentUser);
+        _directChat.SetSession(_currentUser);
         _groups.SetSession(_currentUser);
         if (_currentUser != null && _protocol.IsConnected)
         {
@@ -208,7 +245,30 @@ public partial class MainForm : Form
                 rtbChat.AppendText(value.GetString() + Environment.NewLine);
             }
         }
+        if (packet.Type == "chat.message.event" && packet.Payload is JsonElement msgPayload
+            && msgPayload.ValueKind == JsonValueKind.Object
+            && msgPayload.TryGetProperty("Message", out var messageElement))
+        {
+            try
+            {
+                var incoming = messageElement.Deserialize<MessageSummary>();
+                if (incoming is not null && _currentUser is not null
+                    && incoming.GroupId is null
+                    && incoming.SenderId != _currentUser.Id
+                    && incoming.ReceiverId == _currentUser.Id)
+                {
+                    bool viewingThisFriend = _conversationTabs?.SelectedTab == _directTab
+                        && _directChat.ActivePeerId == incoming.SenderId;
+                    if (!viewingThisFriend)
+                    {
+                        _friends.MarkUnread(incoming.SenderId);
+                    }
+                }
+            }
+            catch (JsonException) { }
+        }
         _friends.HandleEvent(packet);
+        _directChat.HandleEvent(packet);
         _groups.HandleEvent(packet);
     }
 
@@ -221,6 +281,7 @@ public partial class MainForm : Form
     {
         _currentUser = null;
         _friends.SetSession(null);
+        _directChat.SetSession(null);
         _groups.SetSession(null);
         UpdateConnectionState();
         SetStatus(reason);

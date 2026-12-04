@@ -28,6 +28,8 @@ public sealed class GroupChatPanel : UserControl
     private readonly Dictionary<int, string> _memberNames = new();
     private readonly Dictionary<int, string> _drafts = new();
     private readonly HashSet<int> _removedGroups = new();
+    private readonly HashSet<int> _unreadGroups = new();
+    private readonly Font _unreadFont = new("Segoe UI", 10, FontStyle.Bold);
     private UserSummary? _user;
     private GroupSummary? _selected;
     private Form? _activeDialog;
@@ -44,6 +46,7 @@ public sealed class GroupChatPanel : UserControl
     private bool _dialogOpen;
     private bool _sendNeedsRefresh;
     private bool _createNeedsRefresh;
+    private bool _loginUnreadChecked;
     private int? _nextBeforeId;
 
     public GroupChatPanel(ProtocolClient client)
@@ -120,6 +123,7 @@ public sealed class GroupChatPanel : UserControl
         groupsList.Resize += GroupsList_Resize;
         groupMessageBox.TextChanged += MessageBox_TextChanged;
         groupMessageBox.KeyDown += MessageBox_KeyDown;
+        groupMessages.ScrolledToTop += GroupMessages_ScrolledToTop;
         UpdateActions();
     }
 
@@ -129,6 +133,14 @@ public sealed class GroupChatPanel : UserControl
     private async void SendGroupButton_Click(object? sender, EventArgs e) { await SendAsync(); }
     private async void LoadHistoryButton_Click(object? sender, EventArgs e) { await LoadHistoryAsync(); }
     private void MessageBox_TextChanged(object? sender, EventArgs e) { UpdateActions(); }
+
+    private async void GroupMessages_ScrolledToTop(object? sender, EventArgs e)
+    {
+        if (_historyLoaded && _nextBeforeId.HasValue && !_historyBusy && !_sending && !_dialogOpen && !_sendNeedsRefresh)
+        {
+            await LoadHistoryAsync();
+        }
+    }
 
     private void GroupsList_SelectedIndexChanged(object? sender, EventArgs e)
     {
@@ -187,7 +199,8 @@ public sealed class GroupChatPanel : UserControl
         _memberNames.Clear();
         _drafts.Clear();
         _removedGroups.Clear();
-        _listBusy = _refreshQueued = _historyBusy = _historyLoaded = _sending = _dialogOpen = _sendNeedsRefresh = _createNeedsRefresh = false;
+        _unreadGroups.Clear();
+        _listBusy = _refreshQueued = _historyBusy = _historyLoaded = _sending = _dialogOpen = _sendNeedsRefresh = _createNeedsRefresh = _loginUnreadChecked = false;
         _nextBeforeId = null;
         groupsList.Items.Clear();
         groupMessages.Clear();
@@ -245,6 +258,12 @@ public sealed class GroupChatPanel : UserControl
                     groupStatusLabel.Text = "Chọn một nhóm để xem lịch sử và gửi tin nhắn.";
                 else
                     groupStatusLabel.Text = $"{_groups.Count} nhóm · Chọn Thành viên để xem danh sách.";
+
+                if (!_loginUnreadChecked && _groups.Count > 0)
+                {
+                    _loginUnreadChecked = true;
+                    _ = CheckUnreadGroupsOnLoginAsync(session, token);
+                }
             } while (_refreshQueued && CurrentSession(session));
         }
         // Đổi phiên/đóng màn hình thì ngừng tải; không cần hiện lỗi cho người dùng.
@@ -275,6 +294,7 @@ public sealed class GroupChatPanel : UserControl
             foreach (var group in _groups.Values.OrderBy(group => group.Id))
             {
                 var row = new ListViewItem(group.GroupName) { Tag = group, ToolTipText = group.GroupName };
+                if (_unreadGroups.Contains(group.Id)) row.Font = _unreadFont;
                 groupsList.Items.Add(row);
                 if (_selected?.Id == group.Id) { _selected = group; row.Selected = true; groupTitleLabel.Text = group.GroupName; }
             }
@@ -294,6 +314,10 @@ public sealed class GroupChatPanel : UserControl
         _selectionLifetime.Dispose();
         _selectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(_sessionLifetime.Token);
         _selected = group;
+        if (group is not null && _unreadGroups.Remove(group.Id))
+        {
+            RenderGroups();
+        }
         _messages.Clear();
         _memberNames.Clear();
         _nextBeforeId = null;
@@ -337,6 +361,10 @@ public sealed class GroupChatPanel : UserControl
                     throw new InvalidDataException("Server trả con trỏ lịch sử không hợp lệ.");
             }
             foreach (var message in result.Items) MergeMessage(message);
+            if (_user is not null && _messages.Count > 0)
+            {
+                ReadStateStore.MarkGroupRead(_user.Id, group.Id, _messages.Keys.Max());
+            }
             _nextBeforeId = result.NextBeforeId;
             _historyLoaded = true;
             if (syncingUnknown) _sendNeedsRefresh = false;
@@ -348,7 +376,7 @@ public sealed class GroupChatPanel : UserControl
             else if (_nextBeforeId == null)
                 groupStatusLabel.Text = "Đã tải hết lịch sử nhóm.";
             else
-                groupStatusLabel.Text = "Có thể tải thêm tin nhắn cũ.";
+                groupStatusLabel.Text = "Kéo lên trên để tự động tải thêm tin nhắn cũ.";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) { if (CurrentSelection(session, selection, group.Id)) groupStatusLabel.Text = error.Message; }
@@ -358,6 +386,11 @@ public sealed class GroupChatPanel : UserControl
             {
                 _historyBusy = false;
                 UpdateActions();
+                // Nếu khung chat vẫn chưa đầy thanh cuộn mà còn tin cũ hơn -> tự tải thêm 1 đợt để người dùng có thể cuộn mượt.
+                if (_nextBeforeId.HasValue && !groupMessages.IsScrollable && !_sendNeedsRefresh && !_sending && !_dialogOpen)
+                {
+                    _ = LoadHistoryAsync();
+                }
             }
         }
     }
@@ -441,6 +474,7 @@ public sealed class GroupChatPanel : UserControl
             if (result.Message.GroupId != group.Id || result.Message.ReceiverId is not null || result.Message.SenderId != _user!.Id)
                 throw new InvalidDataException("Phản hồi tin nhắn không khớp nhóm đang gửi.");
             MergeMessage(result.Message);
+            ReadStateStore.MarkGroupRead(_user!.Id, group.Id, result.Message.Id);
             RenderMessages(true);
             if (groupMessageBox.Text == content) { groupMessageBox.Clear(); _drafts.Remove(group.Id); }
             groupStatusLabel.Text = "Tin nhắn đã được server lưu.";
@@ -525,6 +559,68 @@ public sealed class GroupChatPanel : UserControl
         }
     }
 
+    public void ClearCurrentGroupUnread()
+    {
+        if (!Active || _selected is null) return;
+        if (_user is not null && _messages.Count > 0)
+        {
+            ReadStateStore.MarkGroupRead(_user.Id, _selected.Id, _messages.Keys.Max());
+        }
+        if (_unreadGroups.Remove(_selected.Id))
+        {
+            RenderGroups();
+        }
+    }
+
+    // Kiểm tra tin nhắn nhóm mới gửi lúc người dùng offline ngay sau khi đăng nhập để in đậm, chấm xanh và ping.
+    private async Task CheckUnreadGroupsOnLoginAsync(int session, CancellationToken token)
+    {
+        if (!CurrentSession(session) || _user is null) return;
+        var groupIds = _groups.Keys.ToList();
+        bool foundUnread = false;
+
+        foreach (int groupId in groupIds)
+        {
+            if (!CurrentSession(session)) return;
+            if (_selected?.Id == groupId && Visible) continue;
+            try
+            {
+                var history = await _client.RequestAsync<HistoryResult>(
+                    "chat.history.request",
+                    new ChatHistoryRequest(null, groupId, null, 1),
+                    token);
+
+                if (!CurrentSession(session) || _user is null) return;
+                if (history.Items.Count == 0) continue;
+
+                MessageSummary latest = history.Items[history.Items.Count - 1];
+                int lastReadId = ReadStateStore.GetGroupLastRead(_user.Id, groupId);
+                if (latest.SenderId != _user.Id && latest.Id > lastReadId)
+                {
+                    if (_unreadGroups.Add(groupId))
+                    {
+                        foundUnread = true;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch
+            {
+                // Bỏ qua lỗi cục bộ của từng nhóm để tiếp tục kiểm tra các nhóm khác.
+            }
+        }
+
+        if (foundUnread && CurrentSession(session))
+        {
+            RenderGroups();
+            try { System.Media.SystemSounds.Asterisk.Play(); }
+            catch { }
+        }
+    }
+
     public void HandleEvent(Packet packet)
     {
         if (!Authenticated || !packet.Payload.HasValue) return;
@@ -535,9 +631,29 @@ public sealed class GroupChatPanel : UserControl
             if (packet.Type == "chat.message.event" && payload.TryGetProperty("Message", out var messageData))
             {
                 var message = messageData.Deserialize<MessageSummary>();
-                if (message is null || _selected is null || _removedGroups.Contains(_selected.Id) || message.GroupId != _selected.Id || message.ReceiverId is not null) return;
-                MergeMessage(message);
-                RenderMessages(true);
+                if (message is null || message.GroupId is not int msgGroupId || message.ReceiverId is not null || _removedGroups.Contains(msgGroupId)) return;
+
+                bool isSelectedGroup = _selected?.Id == msgGroupId;
+                if (isSelectedGroup)
+                {
+                    MergeMessage(message);
+                    RenderMessages(true);
+                    if (Visible)
+                    {
+                        ReadStateStore.MarkGroupRead(_user!.Id, msgGroupId, message.Id);
+                    }
+                }
+
+                // In đậm tên nhóm + chấm xanh + âm báo nếu có tin nhắn mới từ người khác khi chưa mở xem nhóm này.
+                if (message.SenderId != _user!.Id && (!isSelectedGroup || !Visible))
+                {
+                    if (_unreadGroups.Add(msgGroupId))
+                    {
+                        RenderGroups();
+                    }
+                    try { System.Media.SystemSounds.Asterisk.Play(); }
+                    catch { }
+                }
                 return;
             }
             if (packet.Type != "group.changed.event") return;
@@ -552,6 +668,7 @@ public sealed class GroupChatPanel : UserControl
             if (action == "member_removed" && userId == _user!.Id)
             {
                 _removedGroups.Add(groupId);
+                _unreadGroups.Remove(groupId);
                 _groups.Remove(groupId);
                 _drafts.Remove(groupId);
                 if (_selected?.Id == groupId)
@@ -610,6 +727,7 @@ public sealed class GroupChatPanel : UserControl
             _sessionLifetime.Cancel();
             _sessionLifetime.Dispose();
             _lifetime.Dispose();
+            _unreadFont.Dispose();
         }
         base.Dispose(disposing);
     }
