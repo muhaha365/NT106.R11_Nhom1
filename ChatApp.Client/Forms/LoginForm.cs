@@ -99,7 +99,7 @@ namespace ChatApp.Client.Forms
                 return;
             }
             string email = txtEmail.Text.Trim();
-            if(string.IsNullOrWhiteSpace(email))
+            if (string.IsNullOrWhiteSpace(email))
             {
                 MessageBox.Show("Vui lòng nhập email");
                 return;
@@ -110,8 +110,8 @@ namespace ChatApp.Client.Forms
             {
                 var firebase = new FirebaseAuthClient(Environment.GetEnvironmentVariable("FIREBASE_WEB_API_KEY") ?? "");
                 await firebase.SendPasswordResetEmailAsync(email);
-                
-                if(IsDisposed || Disposing) return;
+
+                if (IsDisposed || Disposing) return;
 
                 MessageBox.Show(this, "Nếu email này có tài khoản phù hợp, bạn sẽ nhận được hướng dẫn đặt lại mật khẩu. Hãy kiểm tra cả thư mục spam.");
 
@@ -120,7 +120,7 @@ namespace ChatApp.Client.Forms
             {
                 if (IsDisposed || Disposing) return;
                 string message;
-                if(error is FirebaseSignInException firebaseError && firebaseError.Code == "EMAIL_NOT_FOUND")
+                if (error is FirebaseSignInException firebaseError && firebaseError.Code == "EMAIL_NOT_FOUND")
                 {
                     message = "Nếu email này có tài khoản phù hợp, bạn sẽ nhận được hướng dẫn đặt lại mật khẩu. Hãy kiểm tra cả thư mục spam.";
                 }
@@ -132,7 +132,7 @@ namespace ChatApp.Client.Forms
             }
             finally
             {
-                if(!IsDisposed && !Disposing)
+                if (!IsDisposed && !Disposing)
                 {
                     btn_connect.Enabled = true;
                     btn_forgotpassword.Enabled = true;
@@ -154,5 +154,9 @@ namespace ChatApp.Client.Forms
             form.Show();
         }
 
+        private void LoginForm_Load(object sender, EventArgs e)
+        {
+            
+        }
     }
 }

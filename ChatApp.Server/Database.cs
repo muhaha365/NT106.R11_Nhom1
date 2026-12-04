@@ -905,30 +905,37 @@ namespace ChatApp.Server
                 }
                 conversation = $"group_{Key(groupId!.Value)}";
             }
-            var query = _db.Collection("messages")
+            // Truy vấn theo ConversationKey rồi lọc và sắp xếp trong bộ nhớ để không phụ thuộc Composite Index của Firestore.
+            var snapshot = await _db.Collection("messages")
                 .WhereEqualTo("ConversationKey", conversation)
-                .OrderByDescending("Id");
-            if (beforeId.HasValue)
-            {
-                query = query.WhereLessThan("Id", beforeId.Value);
-            }
-            var snapshot = await query.Limit(limit + 1).GetSnapshotAsync(ct);
-            List<MessageSummary> items = new List<MessageSummary>();
+                .GetSnapshotAsync(ct);
+
+            var allMessages = new List<MessageSummary>(snapshot.Count);
             foreach (DocumentSnapshot document in snapshot.Documents)
             {
-                if (items.Count == limit)
+                var msg = ReadMessage(document);
+                if (beforeId.HasValue && msg.Id >= beforeId.Value)
                 {
-                    break;
+                    continue;
                 }
-                items.Add(ReadMessage(document));
+                allMessages.Add(msg);
             }
-            // Firestore trả tin mới nhất trước; giao diện hiển thị từ cũ đến mới.
-            items.Reverse();
+
+            // Sắp xếp tăng dần theo Id (từ cũ đến mới) rồi lấy tối đa limit tin mới nhất.
+            allMessages.Sort((a, b) => a.Id.CompareTo(b.Id));
+
+            List<MessageSummary> items;
             int? next = null;
-            if (snapshot.Count > limit)
+            if (allMessages.Count > limit)
             {
+                items = allMessages.GetRange(allMessages.Count - limit, limit);
                 next = items[0].Id;
             }
+            else
+            {
+                items = allMessages;
+            }
+
             return new HistoryResult(items, next);
         }
         public async Task<UserSummary?> GetUserByFirebaseUidAsync(string verifiedUid, CancellationToken ct = default)

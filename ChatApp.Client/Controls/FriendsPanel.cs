@@ -28,14 +28,18 @@ public sealed class FriendsPanel : UserControl
     private readonly Dictionary<int, FriendEntry> _invitations = new();
     private readonly Dictionary<int, UserSummary> _found = new();
     private readonly Dictionary<int, bool> _presence = new();
+    private readonly HashSet<int> _unreadFriends = new();
+    private readonly Font _unreadFont = new("Segoe UI", 10, FontStyle.Bold);
+    private readonly System.Windows.Forms.Timer _presenceTimer = new() { Interval = 5000 };
     private CancellationTokenSource _sessionCancellation = new();
     private UserSummary? _user;
     private Task? _refreshTask;
     // Mỗi lần đăng nhập/đăng xuất tăng số này; bỏ qua kết quả tải của phiên cũ.
     private int _sessionVersion;
-    private bool _refreshing, _refreshAgain, _mutating, _searching, _needsRefresh, _disposed;
+    private bool _refreshing, _silentRefreshing, _refreshAgain, _mutating, _searching, _needsRefresh, _loginUnreadChecked, _disposed;
 
     public event Action<UserSummary>? FriendSelected;
+    public event Action<IReadOnlyDictionary<int, UserSummary>>? FriendsUpdated;
 
     public FriendsPanel(ProtocolClient client)
     {
@@ -92,10 +96,12 @@ public sealed class FriendsPanel : UserControl
             list.SelectedIndexChanged += SelectionChanged;
             list.Resize += List_Resize;
         }
+        _presenceTimer.Tick += PresenceTimer_Tick;
         UpdateActions();
     }
 
     private async void RefreshButton_Click(object? sender, EventArgs e) { await RefreshAsync(); }
+    private async void PresenceTimer_Tick(object? sender, EventArgs e) { await RefreshPresenceSilentAsync(); }
     private async void SearchButton_Click(object? sender, EventArgs e) { await SearchAsync(); }
     private async void AddButton_Click(object? sender, EventArgs e) { await AddAsync(); }
     private async void RemoveButton_Click(object? sender, EventArgs e) { await RemoveAsync(); }
@@ -179,11 +185,12 @@ public sealed class FriendsPanel : UserControl
         _sessionCancellation = new CancellationTokenSource();
         _user = user;
         _refreshTask = null;
-        _refreshing = _refreshAgain = _mutating = _searching = _needsRefresh = false;
+        _refreshing = _silentRefreshing = _refreshAgain = _mutating = _searching = _needsRefresh = _loginUnreadChecked = false;
         _accepted.Clear();
         _invitations.Clear();
         _found.Clear();
         _presence.Clear();
+        _unreadFriends.Clear();
         RenderLists();
         _searchHint.Text = "Nhập tên đăng nhập hoặc tên hiển thị để tìm người.";
         SetStatus(Ready ? "Chọn Tải lại để xem danh sách bạn bè và lời mời." : UnavailableText);
@@ -191,6 +198,11 @@ public sealed class FriendsPanel : UserControl
         {
             _friendsHint.Text = "Chọn Tải lại để xem bạn bè.";
             _pendingHint.Text = "Chọn Tải lại để xem lời mời đã gửi và đã nhận.";
+            _presenceTimer.Start();
+        }
+        else
+        {
+            _presenceTimer.Stop();
         }
         UpdateActions();
     }
@@ -226,11 +238,18 @@ public sealed class FriendsPanel : UserControl
                 if (!Current(version)) return;
                 _accepted.Clear();
                 _invitations.Clear();
+                _presence.Clear();
                 foreach (var item in accepted) _accepted[item.User.Id] = item;
                 foreach (var item in pending) _invitations[item.User.Id] = item;
                 _needsRefresh = false;
                 RenderLists();
+                NotifyFriendsUpdated();
                 SetStatus($"{_accepted.Count} bạn bè · {_invitations.Count} lời mời.");
+                if (!_loginUnreadChecked && _accepted.Count > 0)
+                {
+                    _loginUnreadChecked = true;
+                    _ = CheckUnreadFriendsOnLoginAsync(version, token);
+                }
             } while (_refreshAgain && Current(version) && Ready);
         }
         // Phiên đã đổi hoặc panel đã đóng: hủy tải là bình thường, không báo lỗi.
@@ -247,6 +266,122 @@ public sealed class FriendsPanel : UserControl
         finally
         {
             if (Current(version)) { _refreshing = false; _refreshTask = null; UpdateActions(); }
+        }
+    }
+
+    // Tự động đồng bộ trạng thái Online/Offline mỗi 5 giây ở chế độ nền, không làm giật UI hay khóa nút.
+    private async Task RefreshPresenceSilentAsync()
+    {
+        if (!Ready || _refreshing || _silentRefreshing || _mutating || _searching || _needsRefresh) return;
+        int version = _sessionVersion;
+        CancellationToken token = _sessionCancellation.Token;
+        _silentRefreshing = true;
+        try
+        {
+            var accepted = await ReadFriendsAsync("Accepted", token);
+            var pending = await ReadFriendsAsync("Pending", token);
+            if (!Current(version) || _mutating || _refreshing) return;
+
+            bool changed = accepted.Count != _accepted.Count || pending.Count != _invitations.Count;
+            if (!changed)
+            {
+                foreach (var item in accepted)
+                {
+                    if (!_accepted.TryGetValue(item.User.Id, out var existing)
+                        || WithPresence(existing.User).IsOnline != item.User.IsOnline
+                        || existing.User.DisplayName != item.User.DisplayName)
+                    {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (!changed)
+            {
+                foreach (var item in pending)
+                {
+                    if (!_invitations.ContainsKey(item.User.Id))
+                    {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+
+            if (changed)
+            {
+                _accepted.Clear();
+                _invitations.Clear();
+                _presence.Clear();
+                foreach (var item in accepted) _accepted[item.User.Id] = item;
+                foreach (var item in pending) _invitations[item.User.Id] = item;
+                RenderLists();
+                NotifyFriendsUpdated();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch { }
+        finally
+        {
+            if (Current(version)) _silentRefreshing = false;
+        }
+    }
+
+    private void NotifyFriendsUpdated()
+    {
+        var map = new Dictionary<int, UserSummary>(_accepted.Count);
+        foreach (var entry in _accepted.Values)
+        {
+            var user = WithPresence(entry.User);
+            map[user.Id] = user;
+        }
+        FriendsUpdated?.Invoke(map);
+    }
+
+    // Kiểm tra tin nhắn mới gửi lúc người dùng offline ngay sau khi đăng nhập để in đậm, chấm xanh và ping.
+    private async Task CheckUnreadFriendsOnLoginAsync(int version, CancellationToken token)
+    {
+        if (!Current(version) || !Ready || _user is null) return;
+        var friendIds = _accepted.Keys.ToList();
+        bool foundUnread = false;
+
+        foreach (int friendId in friendIds)
+        {
+            if (!Current(version) || !Ready) return;
+            try
+            {
+                var history = await _client.RequestAsync<HistoryResult>(
+                    "chat.history.request",
+                    new ChatHistoryRequest(friendId, null, null, 1),
+                    token);
+
+                if (!Current(version) || !Ready || _user is null) return;
+                if (history.Items.Count == 0) continue;
+
+                MessageSummary latest = history.Items[history.Items.Count - 1];
+                int lastReadId = ReadStateStore.GetDirectLastRead(_user.Id, friendId);
+                if (latest.SenderId != _user.Id && latest.Id > lastReadId)
+                {
+                    if (_unreadFriends.Add(friendId))
+                    {
+                        foundUnread = true;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch
+            {
+                // Bỏ qua lỗi cục bộ của từng cuộc trò chuyện để tiếp tục kiểm tra các bạn khác.
+            }
+        }
+
+        if (foundUnread && Current(version) && Ready)
+        {
+            RenderLists();
+            PlayNotificationPing();
         }
     }
 
@@ -495,6 +630,32 @@ public sealed class FriendsPanel : UserControl
         }
     }
 
+    public void MarkUnread(int friendId)
+    {
+        if (_disposed || friendId <= 0) return;
+        bool added = _unreadFriends.Add(friendId);
+        if (added)
+        {
+            RenderLists();
+        }
+        PlayNotificationPing();
+    }
+
+    private static void PlayNotificationPing()
+    {
+        try { System.Media.SystemSounds.Asterisk.Play(); }
+        catch { }
+    }
+
+    public void ClearUnread(int friendId)
+    {
+        if (_disposed || friendId <= 0) return;
+        if (_unreadFriends.Remove(friendId))
+        {
+            RenderLists();
+        }
+    }
+
     public void HandleEvent(Packet packet)
     {
         if (!Ready)
@@ -586,6 +747,10 @@ public sealed class FriendsPanel : UserControl
                 status = entry.Friendship.UserReceive == _user?.Id ? "Đã nhận" : "Đã gửi";
             ListViewItem row = new ListViewItem(new[] { user.DisplayName, user.Username, status });
             row.Tag = new FriendEntry(user, entry.Friendship);
+            if (list == _friends && _unreadFriends.Contains(user.Id))
+            {
+                row.Font = _unreadFont;
+            }
             rows.Add(row);
         }
         FillList(list, rows);
@@ -656,7 +821,11 @@ public sealed class FriendsPanel : UserControl
     private void OpenSelectedFriend()
     {
         FriendEntry? entry = Selected<FriendEntry>(_friends);
-        if (_open.Enabled && entry != null) FriendSelected?.Invoke(WithPresence(entry.User));
+        if (_open.Enabled && entry != null)
+        {
+            ClearUnread(entry.User.Id);
+            FriendSelected?.Invoke(WithPresence(entry.User));
+        }
     }
 
     private void UpdateActions()
@@ -706,6 +875,9 @@ public sealed class FriendsPanel : UserControl
             _sessionVersion++;
             _sessionCancellation.Cancel();
             _sessionCancellation.Dispose();
+            _presenceTimer.Stop();
+            _presenceTimer.Dispose();
+            _unreadFont.Dispose();
         }
         base.Dispose(disposing);
     }

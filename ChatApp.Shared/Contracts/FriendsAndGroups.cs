@@ -27,3 +27,7 @@ public sealed record GroupListRequest(int Limit = 50, int? AfterId = null);
 public sealed record GroupMembersRequest(int GroupId, int Limit = 50, int? AfterId = null);
 public sealed record GroupMemberAddRequest(int GroupId, int UserId);
 public sealed record GroupMemberRemoveRequest(int GroupId, int UserId);
+
+// Yêu cầu gửi tin nhắn (1-1 hoặc nhóm) và tải lịch sử trò chuyện.
+public sealed record ChatSendRequest(int? ReceiverId, int? GroupId, string Content);
+public sealed record ChatHistoryRequest(int? PeerId, int? GroupId, int? BeforeId = null, int Limit = 10);

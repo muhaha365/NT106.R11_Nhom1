@@ -25,6 +25,7 @@ internal static class UiTheme
     public static readonly Color AvatarBgSelected = Color.FromArgb(228, 214, 198);
     public static readonly Color OnlineDot = Color.FromArgb(45, 138, 91);
     public static readonly Color OfflineDot = Color.FromArgb(176, 165, 154);
+    public static readonly Color UnreadDot = Color.FromArgb(46, 137, 255);
 
     public static Button CreateButton(string text, EventHandler? click = null, bool primary = false)
     {
@@ -375,17 +376,26 @@ internal sealed class ContactList : ListView
             e.Graphics.FillEllipse(presence, dot);
             e.Graphics.DrawEllipse(outline, dot);
         }
+        bool isUnread = e.Item.Font.Bold;
+        int unreadArea = isUnread ? ScalePixels(24) : 0;
         var textLeft = avatar.Right + ScalePixels(10);
-        var textWidth = Math.Max(10, bounds.Right - textLeft - ScalePixels(10));
+        var textWidth = Math.Max(10, bounds.Right - textLeft - ScalePixels(10) - unreadArea);
         var title = new Rectangle(textLeft, bounds.Top + ScalePixels(9), textWidth, ScalePixels(22));
-        TextRenderer.DrawText(e.Graphics, e.Item.Text, Font, title, UiTheme.Ink, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(e.Graphics, e.Item.Text, e.Item.Font, title, UiTheme.Ink, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         string details = "Trò chuyện nhóm";
         if (e.Item.SubItems.Count >= 3)
             details = $"@{e.Item.SubItems[1].Text}  ·  {e.Item.SubItems[2].Text}";
         else if (e.Item.SubItems.Count == 2)
             details = e.Item.SubItems[1].Text;
-        using var small = new Font(Font.FontFamily, 8.5f);
-        TextRenderer.DrawText(e.Graphics, details, small, new Rectangle(textLeft, bounds.Top + ScalePixels(32), textWidth, ScalePixels(20)), UiTheme.Muted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        using var small = new Font(Font.FontFamily, 8.5f, isUnread ? FontStyle.Bold : FontStyle.Regular);
+        TextRenderer.DrawText(e.Graphics, details, small, new Rectangle(textLeft, bounds.Top + ScalePixels(32), textWidth, ScalePixels(20)), isUnread ? UiTheme.Ink : UiTheme.Muted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        if (isUnread)
+        {
+            int dotSize = ScalePixels(10);
+            var unreadDot = new Rectangle(bounds.Right - ScalePixels(12) - dotSize, bounds.Top + (bounds.Height - dotSize) / 2, dotSize, dotSize);
+            using var unreadBrush = new SolidBrush(UiTheme.UnreadDot);
+            e.Graphics.FillEllipse(unreadBrush, unreadDot);
+        }
         if (e.Item.Selected && Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(bounds, -2, -2));
     }
     private int ScalePixels(int pixels) { return (int)(pixels * (DeviceDpi / 96f)); }

@@ -174,6 +174,16 @@ public class ChatServer
                     await HandleGroupMemberRemoveAsync(sender, packet, sender.UserId.Value, ct);
                     continue;
                 }
+                if (packet.Type == "chat.send.request")
+                {
+                    await HandleChatSendAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
+                if (packet.Type == "chat.history.request")
+                {
+                    await HandleChatHistoryAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
                 if (isRequest)
                 {
                     await ReplyAsync(
@@ -356,6 +366,58 @@ public class ChatServer
             {
                 Console.Error.WriteLine(
                     $"Không gửi được cập nhật nhóm {groupId} tới user {recipientId}: {ex.Message}");
+            }
+        }
+    }
+
+    // Đẩy sự kiện chat.message.event tới người nhận 1-1 hoặc các thành viên nhóm đang online.
+    private async Task NotifyChatMessageAsync(
+        IEnumerable<int> recipientIds,
+        MessageSummary chatMessage,
+        CancellationToken ct)
+    {
+        var receivers = new List<(int UserId, ConnectedClient Client)>();
+        var seen = new HashSet<int>();
+
+        lock (_sessionlock)
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            foreach (int recipientId in recipientIds)
+            {
+                if (!seen.Add(recipientId))
+                {
+                    continue;
+                }
+                if (_onlineUsers.TryGetValue(recipientId, out var client)
+                    && client.SessionExpiresAt.HasValue
+                    && client.SessionExpiresAt.Value > now)
+                {
+                    receivers.Add((recipientId, client));
+                }
+            }
+        }
+
+        if (receivers.Count == 0)
+        {
+            return;
+        }
+
+        var packet = new Packet
+        {
+            Type = "chat.message.event",
+            Payload = JsonSerializer.SerializeToElement(new MessageResult(chatMessage))
+        };
+
+        foreach (var (recipientId, receiver) in receivers)
+        {
+            try
+            {
+                await receiver.SendPacketAsync(packet, ct);
+            }
+            catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+            {
+                Console.Error.WriteLine(
+                    $"Không gửi được tin nhắn #{chatMessage.Id} tới user {recipientId}: {ex.Message}");
             }
         }
     }
@@ -1038,6 +1100,154 @@ public class ChatServer
                     ct);
             }
         }
+    }
+
+    // Xử lý gửi tin nhắn 1-1 hoặc tin nhắn nhóm (chat.send.request).
+    private async Task HandleChatSendAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin gửi tin nhắn không hợp lệ.", ct);
+            return;
+        }
+
+        MessageResult? result = null;
+        int[]? recipientsToNotify = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<ChatSendRequest>();
+            if (request == null || request.Content == null)
+            {
+                throw new JsonException("Thiếu dữ liệu gửi tin nhắn.");
+            }
+
+            var (savedMessage, recipients) = await _database.SendMessageAsync(
+                me, request.ReceiverId, request.GroupId, request.Content, ct);
+
+            result = new MessageResult(savedMessage);
+            recipientsToNotify = recipients;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu gửi tin nhắn không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "Đích nhận hoặc nội dung tin nhắn không hợp lệ.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_AUTHENTICATED")
+        {
+            code = ex.Message;
+            message = "Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FOUND")
+        {
+            code = ex.Message;
+            message = "Không tìm thấy người nhận.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FRIENDS")
+        {
+            code = ex.Message;
+            message = "Chỉ có thể nhắn tin trực tiếp với bạn bè đã chấp nhận.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "FORBIDDEN")
+        {
+            code = ex.Message;
+            message = "Nhóm không tồn tại hoặc bạn không phải thành viên của nhóm này.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Gửi tin nhắn thất bại: {ex.GetType().Name}: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa gửi được tin nhắn. Hãy thử lại sau.";
+        }
+
+        // Trả xác nhận cho người gửi trước, sau đó phát tán realtime tới người nhận/thành viên online.
+        try
+        {
+            await ReplyAsync(client, packet, result, code, message, ct);
+        }
+        finally
+        {
+            if (result?.Message is MessageSummary saved && recipientsToNotify is not null && recipientsToNotify.Length > 0)
+            {
+                await NotifyChatMessageAsync(recipientsToNotify, saved, ct);
+            }
+        }
+    }
+
+    // Xử lý tải lịch sử tin nhắn 1-1 hoặc nhóm (chat.history.request).
+    private async Task HandleChatHistoryAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
+    {
+        if (!packet.Payload.HasValue || packet.Payload.Value.ValueKind != JsonValueKind.Object)
+        {
+            await ReplyAsync(client, packet, null,
+                "INVALID_REQUEST", "Thông tin tải lịch sử tin nhắn không hợp lệ.", ct);
+            return;
+        }
+
+        HistoryResult? result = null;
+        string? code = null;
+        string? message = null;
+
+        try
+        {
+            var request = packet.Payload.Value.Deserialize<ChatHistoryRequest>();
+            if (request == null)
+            {
+                throw new JsonException("Thiếu dữ liệu tải lịch sử tin nhắn.");
+            }
+
+            result = await _database.GetHistoryAsync(
+                me, request.PeerId, request.GroupId, request.BeforeId, request.Limit, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JsonException)
+        {
+            code = "INVALID_REQUEST";
+            message = "Dữ liệu tải lịch sử tin nhắn không đúng định dạng.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_REQUEST")
+        {
+            code = ex.Message;
+            message = "Thông tin cuộc trò chuyện hoặc phân trang lịch sử không hợp lệ.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_AUTHENTICATED")
+        {
+            code = ex.Message;
+            message = "Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "NOT_FOUND")
+        {
+            code = ex.Message;
+            message = "Không tìm thấy người trò chuyện.";
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "FORBIDDEN")
+        {
+            code = ex.Message;
+            message = "Nhóm không tồn tại hoặc bạn không phải thành viên của nhóm này.";
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Tải lịch sử tin nhắn thất bại: {ex.GetType().Name}: {ex.Message}");
+            code = "INTERNAL_ERROR";
+            message = "Server chưa tải được lịch sử tin nhắn. Hãy thử lại sau.";
+        }
+
+        await ReplyAsync(client, packet, result, code, message, ct);
     }
     private async Task HandleUserSearchAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
     {
