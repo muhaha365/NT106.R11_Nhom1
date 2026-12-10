@@ -333,6 +333,23 @@ namespace ChatApp.Server
 
             return byPeerId;
         }
+        public async Task<int[]> GetFriendIdsAsync(int me, CancellationToken ct = default)
+        {
+            if (me <= 0)
+            {
+                throw new InvalidOperationException("INVALID_REQUEST");
+            }
+
+            var friendships = await ReadFriendshipsAsync(me, "Accepted", ct);
+            var friendIds = new List<int>();
+
+            foreach (var pair in friendships)
+            {
+                friendIds.Add(pair.Key);
+            }
+
+            return friendIds.ToArray();
+        }
         public async Task<PageResult<FriendEntry>> ListFriendsAsync(int me, string status, int limit = 50, int? afterId = null, CancellationToken ct = default)
         {
             if (me <= 0 || (status != "Accepted" && status != "Pending")

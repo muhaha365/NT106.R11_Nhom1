@@ -75,6 +75,7 @@ public class ChatServer
     }
     private async Task HandleClientAsync(ConnectedClient sender, CancellationToken ct)
     {
+        int? releasedUserId = null;
         try
         {
             while(true)
@@ -120,7 +121,7 @@ public class ChatServer
                 }
                 if(packet.Type == "auth.logout.request")
                 {
-                    ReleaseSession(sender);
+                    releasedUserId = ReleaseSession(sender);
                     await ReplyAsync(sender, packet, new EmptyResult(), null, null, ct);
                     break;
                 }
@@ -255,8 +256,22 @@ public class ChatServer
             {
                 _clients.Remove(sender);
             }
-            ReleaseSession(sender);
+
+            int? disconnectedUserId = ReleaseSession(sender);
             sender.Dispose();
+
+            if (!releasedUserId.HasValue)
+            {
+                releasedUserId = disconnectedUserId;
+            }
+
+            if (releasedUserId.HasValue && !ct.IsCancellationRequested)
+            {
+                await NotifyPresenceChangedAsync(
+                    releasedUserId.Value,
+                    false,
+                    ct);
+            }
         }
     }
 
@@ -303,6 +318,82 @@ public class ChatServer
         {
             Console.Error.WriteLine(
                 $"Không gửi được cập nhật bạn bè tới user {userId}: {ex.Message}");
+        }
+    }
+    private async Task NotifyPresenceChangedAsync(int userId, bool isOnline, CancellationToken ct)
+    {
+        int[] friendIds;
+
+        try
+        {
+            friendIds = await _database.GetFriendIdsAsync(userId, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(
+                $"Không tải được bạn bè để báo trạng thái user {userId}: {ex.Message}");
+            return;
+        }
+
+        var receivers = new List<(int UserId, ConnectedClient Client)>();
+
+        lock (_sessionlock)
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+
+            foreach (int friendId in friendIds)
+            {
+                if (!_onlineUsers.TryGetValue(friendId, out var receiver))
+                {
+                    continue;
+                }
+
+                if (!receiver.SessionExpiresAt.HasValue
+                    || receiver.SessionExpiresAt.Value <= now)
+                {
+                    continue;
+                }
+
+                receivers.Add((friendId, receiver));
+            }
+        }
+
+        if (receivers.Count == 0)
+        {
+            return;
+        }
+
+        var packet = new Packet
+        {
+            Type = "presence.changed.event",
+            RequestId = null,
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                UserId = userId,
+                IsOnline = isOnline
+            })
+        };
+
+        foreach (var (friendId, receiver) in receivers)
+        {
+            try
+            {
+                await receiver.SendPacketAsync(packet, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (
+                ex is IOException or SocketException or ObjectDisposedException)
+            {
+                Console.Error.WriteLine(
+                    $"Không gửi được trạng thái user {userId} tới bạn {friendId}: {ex.Message}");
+            }
         }
     }
 
@@ -421,21 +512,29 @@ public class ChatServer
             }
         }
     }
-    private void ReleaseSession(ConnectedClient client)
+    private int? ReleaseSession(ConnectedClient client)
     {
-        lock(_sessionlock)
+        int? releasedUserId = null;
+
+        lock (_sessionlock)
         {
             if (client.UserId.HasValue)
             {
                 int id = client.UserId.Value;
-                if (_onlineUsers.TryGetValue(id, out var owner) && ReferenceEquals(client, owner))
+
+                if (_onlineUsers.TryGetValue(id, out var owner)
+                    && ReferenceEquals(client, owner))
                 {
                     _onlineUsers.Remove(id);
+                    releasedUserId = id;
                 }
             }
+
             client.UserId = null;
             client.SessionExpiresAt = null;
         }
+
+        return releasedUserId;
     }
     private async Task HandleFriendAddAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
     {
@@ -1462,5 +1561,10 @@ public class ChatServer
             message = "Server chưa hoàn tất xác thực. Hãy thử lại sau:";
         }
         await ReplyAsync(client, packet, result, code, message, ct);
+
+        if (code == null && result != null)
+        {
+            await NotifyPresenceChangedAsync(result.User.Id, true, ct);
+        }
     }
 }
