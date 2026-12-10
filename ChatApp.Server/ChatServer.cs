@@ -497,21 +497,29 @@ public class ChatServer
             }
         }
     }
-    private void ReleaseSession(ConnectedClient client)
+    private int? ReleaseSession(ConnectedClient client)
     {
-        lock(_sessionlock)
+        int? releasedUserId = null;
+
+        lock (_sessionlock)
         {
             if (client.UserId.HasValue)
             {
                 int id = client.UserId.Value;
-                if (_onlineUsers.TryGetValue(id, out var owner) && ReferenceEquals(client, owner))
+
+                if (_onlineUsers.TryGetValue(id, out var owner)
+                    && ReferenceEquals(client, owner))
                 {
                     _onlineUsers.Remove(id);
+                    releasedUserId = id;
                 }
             }
+
             client.UserId = null;
             client.SessionExpiresAt = null;
         }
+
+        return releasedUserId;
     }
     private async Task HandleFriendAddAsync(ConnectedClient client, Packet packet, int me, CancellationToken ct)
     {
