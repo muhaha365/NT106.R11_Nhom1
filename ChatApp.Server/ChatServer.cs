@@ -75,6 +75,7 @@ public class ChatServer
     }
     private async Task HandleClientAsync(ConnectedClient sender, CancellationToken ct)
     {
+        int? releasedUserId = null;
         try
         {
             while(true)
@@ -120,7 +121,7 @@ public class ChatServer
                 }
                 if(packet.Type == "auth.logout.request")
                 {
-                    ReleaseSession(sender);
+                    releasedUserId = ReleaseSession(sender);
                     await ReplyAsync(sender, packet, new EmptyResult(), null, null, ct);
                     break;
                 }
@@ -255,8 +256,22 @@ public class ChatServer
             {
                 _clients.Remove(sender);
             }
-            ReleaseSession(sender);
+
+            int? disconnectedUserId = ReleaseSession(sender);
             sender.Dispose();
+
+            if (!releasedUserId.HasValue)
+            {
+                releasedUserId = disconnectedUserId;
+            }
+
+            if (releasedUserId.HasValue && !ct.IsCancellationRequested)
+            {
+                await NotifyPresenceChangedAsync(
+                    releasedUserId.Value,
+                    false,
+                    ct);
+            }
         }
     }
 
