@@ -1538,5 +1538,10 @@ public class ChatServer
             message = "Server chưa hoàn tất xác thực. Hãy thử lại sau:";
         }
         await ReplyAsync(client, packet, result, code, message, ct);
+
+        if (code == null && result != null)
+        {
+            await NotifyPresenceChangedAsync(result.User.Id, true, ct);
+        }
     }
 }
