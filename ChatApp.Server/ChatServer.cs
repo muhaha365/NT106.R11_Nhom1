@@ -305,6 +305,82 @@ public class ChatServer
                 $"Không gửi được cập nhật bạn bè tới user {userId}: {ex.Message}");
         }
     }
+    private async Task NotifyPresenceChangedAsync(int userId, bool isOnline, CancellationToken ct)
+    {
+        int[] friendIds;
+
+        try
+        {
+            friendIds = await _database.GetFriendIdsAsync(userId, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(
+                $"Không tải được bạn bè để báo trạng thái user {userId}: {ex.Message}");
+            return;
+        }
+
+        var receivers = new List<(int UserId, ConnectedClient Client)>();
+
+        lock (_sessionlock)
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+
+            foreach (int friendId in friendIds)
+            {
+                if (!_onlineUsers.TryGetValue(friendId, out var receiver))
+                {
+                    continue;
+                }
+
+                if (!receiver.SessionExpiresAt.HasValue
+                    || receiver.SessionExpiresAt.Value <= now)
+                {
+                    continue;
+                }
+
+                receivers.Add((friendId, receiver));
+            }
+        }
+
+        if (receivers.Count == 0)
+        {
+            return;
+        }
+
+        var packet = new Packet
+        {
+            Type = "presence.changed.event",
+            RequestId = null,
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                UserId = userId,
+                IsOnline = isOnline
+            })
+        };
+
+        foreach (var (friendId, receiver) in receivers)
+        {
+            try
+            {
+                await receiver.SendPacketAsync(packet, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (
+                ex is IOException or SocketException or ObjectDisposedException)
+            {
+                Console.Error.WriteLine(
+                    $"Không gửi được trạng thái user {userId} tới bạn {friendId}: {ex.Message}");
+            }
+        }
+    }
 
     // Đẩy sự kiện group.changed.event tới danh sách thành viên đang online (để UI tự cập nhật nhóm realtime).
     private async Task NotifyGroupChangedAsync(
