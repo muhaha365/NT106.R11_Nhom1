@@ -23,6 +23,7 @@ public partial class MainForm : Form
     private bool _loggingOut;
     private NotifyIcon? _messageNotification;
     private int? _notificationPeerId;
+    private int? _notificationGroupId;
     private bool CanSendChat
     {
         get { return _protocol.IsConnected && _currentUser != null; }
@@ -58,7 +59,8 @@ public partial class MainForm : Form
             InitializeMessageNotification();
         }
         _friends.FriendSelected += OnFriendSelected;
-        _groups.MessageNotificationRequested += ShowMessageNotification;
+        _groups.GroupOpened += OnGroupOpened;
+        _groups.MessageNotificationRequested += OnGroupNotificationRequested;
         _friends.FriendsUpdated += _directChat.SyncPeerPresence;
         _protocol.EventReceived += OnPacket;
         _protocol.Disconnected += OnDisconnected;
@@ -86,7 +88,10 @@ public partial class MainForm : Form
             return;
         }
         int? peerId = _notificationPeerId;
+        int? groupId = _notificationGroupId;
+        
         _notificationPeerId = null;
+        _notificationGroupId = null;
         Show();
 
         if (WindowState == FormWindowState.Minimized)
@@ -116,16 +121,27 @@ public partial class MainForm : Form
                 SetStatus("Chưa mở được cuộc trò chuyện. Hãy tải lại danh sách bạn bè.");
             }
         }
+        else if(groupId is int targetGroupId)
+        {
+            bool opened = _groups.TryOpenGroup(targetGroupId);
+            
+            if(!opened)
+            {
+                SetStatus("Chưa mở được nhóm. Hãy kiểm tra danh sách nhóm và đóng hộp thoại quản lý nhóm nếu đang mở.");
+                return;
+            }
+        }
     }
-    private void ShowMessageNotification(string title, string content)
+    private void OnGroupNotificationRequested(int groupId, string title, string content)
     {
-        ShowMessageNotification(title, content, null);
+        ShowMessageNotification(title, content, null, groupId);
+    }
+    private void OnFriendNotificationRequested(int peerId, string title, string content)
+    {
+        ShowMessageNotification(title, content, peerId, null);
     }
 
-    private void ShowMessageNotification(
-        string title,
-        string content,
-        int? peerId)
+    private void ShowMessageNotification(string title, string content, int? peerId, int? groupId)
     {
         if (_closing || _loggingOut || _currentUser == null
             || _messageNotification == null)
@@ -139,7 +155,7 @@ public partial class MainForm : Form
         }
 
         _notificationPeerId = peerId;
-
+        _notificationGroupId = groupId;
         _messageNotification.ShowBalloonTip(
             10000,
             title,
@@ -225,6 +241,13 @@ public partial class MainForm : Form
         if (_conversationTabs != null && _directTab != null)
         {
             _conversationTabs.SelectedTab = _directTab;
+        }
+    }
+    private void OnGroupOpened()
+    {
+        if (_conversationTabs != null && _groupsTab != null)
+        {
+            _conversationTabs.SelectedTab = _groupsTab;
         }
     }
 
@@ -354,7 +377,7 @@ public partial class MainForm : Form
                     if (!viewingThisFriend || !windowIsActive)
                     {
                         string senderName = _friends.GetFriendDisplayName(incoming.SenderId);
-                        ShowMessageNotification($"Tin nhắn từ {senderName}", incoming.Content, incoming.SenderId);
+                        OnFriendNotificationRequested(incoming.SenderId, $"Tin nhắn từ {senderName}", incoming.Content);
                     }
                 }
             }
@@ -373,6 +396,7 @@ public partial class MainForm : Form
     private void ShowDisconnected(string reason)
     {
         _notificationPeerId = null;
+        _notificationGroupId = null;
         _currentUser = null;
         _friends.SetSession(null);
         _directChat.SetSession(null);
@@ -473,6 +497,7 @@ public partial class MainForm : Form
         if (_closing) return;
         _closing = true;
         _notificationPeerId = null;
+        _notificationGroupId = null;
         if (_messageNotification != null)
         {
             _messageNotification.BalloonTipClicked -= MessageNotification_Clicked;

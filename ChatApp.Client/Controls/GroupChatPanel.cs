@@ -48,7 +48,8 @@ public sealed class GroupChatPanel : UserControl
     private bool _createNeedsRefresh;
     private bool _loginUnreadChecked;
     private int? _nextBeforeId;
-    public event Action<string, string>? MessageNotificationRequested;
+    public event Action<int, string, string>? MessageNotificationRequested;
+    public event Action? GroupOpened;
     public GroupChatPanel(ProtocolClient client)
     {
         _client = client;
@@ -303,7 +304,26 @@ public sealed class GroupChatPanel : UserControl
         if (_selected is not null && !_groups.ContainsKey(_selected.Id)) SelectGroup(null);
         UpdateActions();
     }
+    public bool TryOpenGroup(int groupId)
+    {
+        if (!Authenticated || _dialogOpen
+            || _removedGroups.Contains(groupId))
+        {
+            return false;
+        }
 
+        if (!_groups.TryGetValue(groupId, out var group))
+        {
+            return false;
+        }
+
+        SelectGroup(group);
+        ClearCurrentGroupUnread();
+        RenderGroups();
+
+        GroupOpened?.Invoke();
+        return true;
+    }
     private void SelectGroup(GroupSummary? group)
     {
         if (_selected?.Id == group?.Id) return;
@@ -668,9 +688,7 @@ public sealed class GroupChatPanel : UserControl
                         groupName = group.GroupName;
                     }
 
-                    MessageNotificationRequested?.Invoke(
-                        $"Tin nhắn trong {groupName}",
-                        message.Content);
+                    MessageNotificationRequested?.Invoke(msgGroupId, $"Tin nhắn trong {groupName}", message.Content);
                 }
                 return;
             }
