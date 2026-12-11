@@ -57,6 +57,7 @@ public partial class MainForm : Form
             InitializeMessageNotification();
         }
         _friends.FriendSelected += OnFriendSelected;
+        _groups.MessageNotificationRequested += ShowMessageNotification;
         _friends.FriendsUpdated += _directChat.SyncPeerPresence;
         _protocol.EventReceived += OnPacket;
         _protocol.Disconnected += OnDisconnected;

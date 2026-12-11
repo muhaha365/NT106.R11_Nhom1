@@ -48,7 +48,7 @@ public sealed class GroupChatPanel : UserControl
     private bool _createNeedsRefresh;
     private bool _loginUnreadChecked;
     private int? _nextBeforeId;
-
+    public event Action<string, string>? MessageNotificationRequested;
     public GroupChatPanel(ProtocolClient client)
     {
         _client = client;
@@ -643,16 +643,34 @@ public sealed class GroupChatPanel : UserControl
                         ReadStateStore.MarkGroupRead(_user!.Id, msgGroupId, message.Id);
                     }
                 }
-
-                // In đậm tên nhóm + chấm xanh + âm báo nếu có tin nhắn mới từ người khác khi chưa mở xem nhóm này.
                 if (message.SenderId != _user!.Id && (!isSelectedGroup || !Visible))
                 {
                     if (_unreadGroups.Add(msgGroupId))
                     {
                         RenderGroups();
                     }
-                    try { System.Media.SystemSounds.Asterisk.Play(); }
-                    catch { }
+                }
+                // In đậm tên nhóm + chấm xanh + âm báo nếu có tin nhắn mới từ người khác khi chưa mở xem nhóm này.
+                Form? mainForm = FindForm();
+                bool windowIsActive = mainForm != null
+                    && Form.ActiveForm == mainForm
+                    && mainForm.WindowState != FormWindowState.Minimized;
+
+                bool viewingThisGroup = isSelectedGroup && Visible;
+
+                if (message.SenderId != _user!.Id
+                    && (!viewingThisGroup || !windowIsActive))
+                {
+                    string groupName = $"Nhóm #{msgGroupId}";
+
+                    if (_groups.TryGetValue(msgGroupId, out var group))
+                    {
+                        groupName = group.GroupName;
+                    }
+
+                    MessageNotificationRequested?.Invoke(
+                        $"Tin nhắn trong {groupName}",
+                        message.Content);
                 }
                 return;
             }
