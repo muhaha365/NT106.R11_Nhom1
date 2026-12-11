@@ -629,16 +629,30 @@ public sealed class FriendsPanel : UserControl
             }
         }
     }
+    public string GetFriendDisplayName(int friendId)
+    {
+        if (_accepted.TryGetValue(friendId, out var entry))
+        {
+            return entry.User.DisplayName;
+        }
 
-    public void MarkUnread(int friendId)
+        return $"Người dùng #{friendId}";
+    }
+
+    public void MarkUnread(int friendId, bool playSound = true)
     {
         if (_disposed || friendId <= 0) return;
+
         bool added = _unreadFriends.Add(friendId);
         if (added)
         {
             RenderLists();
         }
-        PlayNotificationPing();
+
+        if (playSound)
+        {
+            PlayNotificationPing();
+        }
     }
 
     private static void PlayNotificationPing()
@@ -817,14 +831,30 @@ public sealed class FriendsPanel : UserControl
         list.Columns[1].Width = width * 33 / 100;
         list.Columns[2].Width = width - list.Columns[0].Width - list.Columns[1].Width;
     }
+    public bool TryOpenFriend(int friendId)
+    {
+        if (!Ready || _needsRefresh)
+        {
+            return false;
+        }
 
+        if (!_accepted.TryGetValue(friendId, out var entry))
+        {
+            return false;
+        }
+
+        ClearUnread(friendId);
+        FriendSelected?.Invoke(WithPresence(entry.User));
+
+        return true;
+    }
     private void OpenSelectedFriend()
     {
         FriendEntry? entry = Selected<FriendEntry>(_friends);
+
         if (_open.Enabled && entry != null)
         {
-            ClearUnread(entry.User.Id);
-            FriendSelected?.Invoke(WithPresence(entry.User));
+            TryOpenFriend(entry.User.Id);
         }
     }
 

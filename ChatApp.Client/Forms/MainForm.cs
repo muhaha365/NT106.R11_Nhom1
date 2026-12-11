@@ -21,6 +21,9 @@ public partial class MainForm : Form
     private bool _connecting;
     private bool _closing;
     private bool _loggingOut;
+    private NotifyIcon? _messageNotification;
+    private int? _notificationPeerId;
+    private int? _notificationGroupId;
     private bool CanSendChat
     {
         get { return _protocol.IsConnected && _currentUser != null; }
@@ -53,8 +56,11 @@ public partial class MainForm : Form
             UiTheme.StyleRoundedButton(button1, true, 9);
             UiTheme.StyleRoundedButton(btnDisconnect, false, 9);
             UiTheme.StyleRoundedButton(btnLogout, false, 9);
+            InitializeMessageNotification();
         }
         _friends.FriendSelected += OnFriendSelected;
+        _groups.GroupOpened += OnGroupOpened;
+        _groups.MessageNotificationRequested += OnGroupNotificationRequested;
         _friends.FriendsUpdated += _directChat.SyncPeerPresence;
         _protocol.EventReceived += OnPacket;
         _protocol.Disconnected += OnDisconnected;
@@ -62,6 +68,99 @@ public partial class MainForm : Form
         UpdateConnectionState();
         if (_currentUser != null)
             SetStatus("Đã đăng nhập. Chọn bạn bè hoặc nhóm để bắt đầu.");
+    }
+    private void InitializeMessageNotification()
+    {
+        _messageNotification = new NotifyIcon
+        {
+            Icon = System.Drawing.SystemIcons.Application,
+            Text = "ChatApp",
+            Visible = true
+        };
+
+        _messageNotification.BalloonTipClicked += MessageNotification_Clicked;
+    }
+    private void MessageNotification_Clicked(object? sender, EventArgs e)
+    {
+        if (_closing || _loggingOut || IsDisposed || Disposing
+            || _currentUser == null || !_protocol.IsConnected)
+        {
+            return;
+        }
+        int? peerId = _notificationPeerId;
+        int? groupId = _notificationGroupId;
+        
+        _notificationPeerId = null;
+        _notificationGroupId = null;
+        Show();
+
+        if (WindowState == FormWindowState.Minimized)
+        {
+            WindowState = FormWindowState.Normal;
+        }
+
+        bool previousTopMost = TopMost;
+
+        try
+        {
+            TopMost = true;
+            BringToFront();
+            Activate();
+        }
+        finally
+        {
+            TopMost = previousTopMost;
+        }
+
+        if (peerId is int friendId)
+        {
+            bool opened = _friends.TryOpenFriend(friendId);
+
+            if (!opened)
+            {
+                SetStatus("Chưa mở được cuộc trò chuyện. Hãy tải lại danh sách bạn bè.");
+            }
+        }
+        else if(groupId is int targetGroupId)
+        {
+            bool opened = _groups.TryOpenGroup(targetGroupId);
+            
+            if(!opened)
+            {
+                SetStatus("Chưa mở được nhóm. Hãy kiểm tra danh sách nhóm và đóng hộp thoại quản lý nhóm nếu đang mở.");
+                return;
+            }
+        }
+    }
+    private void OnGroupNotificationRequested(int groupId, string title, string content)
+    {
+        ShowMessageNotification(title, content, null, groupId);
+    }
+    private void OnFriendNotificationRequested(int peerId, string title, string content)
+    {
+        ShowMessageNotification(title, content, peerId, null);
+    }
+
+    private void ShowMessageNotification(string title, string content, int? peerId, int? groupId)
+    {
+        if (_closing || _loggingOut || _currentUser == null
+            || _messageNotification == null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return;
+        }
+
+        _notificationPeerId = peerId;
+        _notificationGroupId = groupId;
+        _messageNotification.ShowBalloonTip(
+            10000,
+            title,
+            content,
+            ToolTipIcon.Info);
     }
 
     private void BuildConversationArea()
@@ -142,6 +241,13 @@ public partial class MainForm : Form
         if (_conversationTabs != null && _directTab != null)
         {
             _conversationTabs.SelectedTab = _directTab;
+        }
+    }
+    private void OnGroupOpened()
+    {
+        if (_conversationTabs != null && _groupsTab != null)
+        {
+            _conversationTabs.SelectedTab = _groupsTab;
         }
     }
 
@@ -259,9 +365,19 @@ public partial class MainForm : Form
                 {
                     bool viewingThisFriend = _conversationTabs?.SelectedTab == _directTab
                         && _directChat.ActivePeerId == incoming.SenderId;
+
+                    bool windowIsActive = Form.ActiveForm == this
+                        && WindowState != FormWindowState.Minimized;
+
                     if (!viewingThisFriend)
                     {
-                        _friends.MarkUnread(incoming.SenderId);
+                        _friends.MarkUnread(incoming.SenderId, playSound: false);
+                    }
+
+                    if (!viewingThisFriend || !windowIsActive)
+                    {
+                        string senderName = _friends.GetFriendDisplayName(incoming.SenderId);
+                        OnFriendNotificationRequested(incoming.SenderId, $"Tin nhắn từ {senderName}", incoming.Content);
                     }
                 }
             }
@@ -279,6 +395,8 @@ public partial class MainForm : Form
 
     private void ShowDisconnected(string reason)
     {
+        _notificationPeerId = null;
+        _notificationGroupId = null;
         _currentUser = null;
         _friends.SetSession(null);
         _directChat.SetSession(null);
@@ -378,6 +496,16 @@ public partial class MainForm : Form
     {
         if (_closing) return;
         _closing = true;
+        _notificationPeerId = null;
+        _notificationGroupId = null;
+        if (_messageNotification != null)
+        {
+            _messageNotification.BalloonTipClicked -= MessageNotification_Clicked;
+            _messageNotification.Visible = false;
+            _messageNotification.Dispose();
+            _messageNotification = null;
+        }
+
         if (_protocol is not null)
         {
             _protocol.EventReceived -= OnPacket;
