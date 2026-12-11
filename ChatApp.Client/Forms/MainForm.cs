@@ -409,6 +409,14 @@ public partial class MainForm : Form
     {
         if (_closing) return;
         _closing = true;
+
+        if (_messageNotification != null)
+        {
+            _messageNotification.Visible = false;
+            _messageNotification.Dispose();
+            _messageNotification = null;
+        }
+
         if (_protocol is not null)
         {
             _protocol.EventReceived -= OnPacket;
