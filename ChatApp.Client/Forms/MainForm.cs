@@ -21,6 +21,7 @@ public partial class MainForm : Form
     private bool _connecting;
     private bool _closing;
     private bool _loggingOut;
+    private NotifyIcon? _messageNotification;
     private bool CanSendChat
     {
         get { return _protocol.IsConnected && _currentUser != null; }
@@ -62,6 +63,35 @@ public partial class MainForm : Form
         UpdateConnectionState();
         if (_currentUser != null)
             SetStatus("Đã đăng nhập. Chọn bạn bè hoặc nhóm để bắt đầu.");
+    }
+    private void InitializeMessageNotification()
+    {
+        _messageNotification = new NotifyIcon
+        {
+            Icon = System.Drawing.SystemIcons.Application,
+            Text = "ChatApp",
+            Visible = true
+        };
+    }
+
+    private void ShowMessageNotification(string title, string content)
+    {
+        if (_closing || _loggingOut || _currentUser == null
+            || _messageNotification == null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return;
+        }
+
+        _messageNotification.ShowBalloonTip(
+            10000,
+            title,
+            content,
+            ToolTipIcon.Info);
     }
 
     private void BuildConversationArea()
