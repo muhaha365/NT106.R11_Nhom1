@@ -630,15 +630,20 @@ public sealed class FriendsPanel : UserControl
         }
     }
 
-    public void MarkUnread(int friendId)
+    public void MarkUnread(int friendId, bool playSound = true)
     {
         if (_disposed || friendId <= 0) return;
+
         bool added = _unreadFriends.Add(friendId);
         if (added)
         {
             RenderLists();
         }
-        PlayNotificationPing();
+
+        if (playSound)
+        {
+            PlayNotificationPing();
+        }
     }
 
     private static void PlayNotificationPing()
