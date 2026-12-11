@@ -290,9 +290,18 @@ public partial class MainForm : Form
                 {
                     bool viewingThisFriend = _conversationTabs?.SelectedTab == _directTab
                         && _directChat.ActivePeerId == incoming.SenderId;
+
+                    bool windowIsActive = Form.ActiveForm == this
+                        && WindowState != FormWindowState.Minimized;
+
                     if (!viewingThisFriend)
                     {
-                        _friends.MarkUnread(incoming.SenderId);
+                        _friends.MarkUnread(incoming.SenderId, playSound: false);
+                    }
+
+                    if (!viewingThisFriend || !windowIsActive)
+                    {
+                        ShowMessageNotification("Tin nhắn mới", incoming.Content);
                     }
                 }
             }
