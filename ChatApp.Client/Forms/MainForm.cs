@@ -54,6 +54,7 @@ public partial class MainForm : Form
             UiTheme.StyleRoundedButton(button1, true, 9);
             UiTheme.StyleRoundedButton(btnDisconnect, false, 9);
             UiTheme.StyleRoundedButton(btnLogout, false, 9);
+            InitializeMessageNotification();
         }
         _friends.FriendSelected += OnFriendSelected;
         _friends.FriendsUpdated += _directChat.SyncPeerPresence;
