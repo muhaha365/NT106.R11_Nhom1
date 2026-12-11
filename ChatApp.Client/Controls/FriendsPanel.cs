@@ -629,6 +629,15 @@ public sealed class FriendsPanel : UserControl
             }
         }
     }
+    public string GetFriendDisplayName(int friendId)
+    {
+        if (_accepted.TryGetValue(friendId, out var entry))
+        {
+            return entry.User.DisplayName;
+        }
+
+        return $"Người dùng #{friendId}";
+    }
 
     public void MarkUnread(int friendId, bool playSound = true)
     {

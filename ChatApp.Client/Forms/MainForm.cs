@@ -301,7 +301,8 @@ public partial class MainForm : Form
 
                     if (!viewingThisFriend || !windowIsActive)
                     {
-                        ShowMessageNotification("Tin nhắn mới", incoming.Content);
+                        string senderName = _friends.GetFriendDisplayName(incoming.SenderId);
+                        ShowMessageNotification($"Tin nhắn từ {senderName}", incoming.Content);
                     }
                 }
             }
