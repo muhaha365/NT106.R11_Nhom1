@@ -22,6 +22,7 @@ public partial class MainForm : Form
     private bool _closing;
     private bool _loggingOut;
     private NotifyIcon? _messageNotification;
+    private int? _notificationPeerId;
     private bool CanSendChat
     {
         get { return _protocol.IsConnected && _currentUser != null; }
@@ -84,7 +85,8 @@ public partial class MainForm : Form
         {
             return;
         }
-
+        int? peerId = _notificationPeerId;
+        _notificationPeerId = null;
         Show();
 
         if (WindowState == FormWindowState.Minimized)
@@ -92,9 +94,38 @@ public partial class MainForm : Form
             WindowState = FormWindowState.Normal;
         }
 
-        Activate();
+        bool previousTopMost = TopMost;
+
+        try
+        {
+            TopMost = true;
+            BringToFront();
+            Activate();
+        }
+        finally
+        {
+            TopMost = previousTopMost;
+        }
+
+        if (peerId is int friendId)
+        {
+            bool opened = _friends.TryOpenFriend(friendId);
+
+            if (!opened)
+            {
+                SetStatus("Chưa mở được cuộc trò chuyện. Hãy tải lại danh sách bạn bè.");
+            }
+        }
     }
     private void ShowMessageNotification(string title, string content)
+    {
+        ShowMessageNotification(title, content, null);
+    }
+
+    private void ShowMessageNotification(
+        string title,
+        string content,
+        int? peerId)
     {
         if (_closing || _loggingOut || _currentUser == null
             || _messageNotification == null)
@@ -106,6 +137,8 @@ public partial class MainForm : Form
         {
             return;
         }
+
+        _notificationPeerId = peerId;
 
         _messageNotification.ShowBalloonTip(
             10000,
@@ -321,7 +354,7 @@ public partial class MainForm : Form
                     if (!viewingThisFriend || !windowIsActive)
                     {
                         string senderName = _friends.GetFriendDisplayName(incoming.SenderId);
-                        ShowMessageNotification($"Tin nhắn từ {senderName}", incoming.Content);
+                        ShowMessageNotification($"Tin nhắn từ {senderName}", incoming.Content, incoming.SenderId);
                     }
                 }
             }
@@ -339,6 +372,7 @@ public partial class MainForm : Form
 
     private void ShowDisconnected(string reason)
     {
+        _notificationPeerId = null;
         _currentUser = null;
         _friends.SetSession(null);
         _directChat.SetSession(null);
@@ -438,7 +472,7 @@ public partial class MainForm : Form
     {
         if (_closing) return;
         _closing = true;
-
+        _notificationPeerId = null;
         if (_messageNotification != null)
         {
             _messageNotification.BalloonTipClicked -= MessageNotification_Clicked;
