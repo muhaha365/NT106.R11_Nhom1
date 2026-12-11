@@ -74,8 +74,26 @@ public partial class MainForm : Form
             Text = "ChatApp",
             Visible = true
         };
-    }
 
+        _messageNotification.BalloonTipClicked += MessageNotification_Clicked;
+    }
+    private void MessageNotification_Clicked(object? sender, EventArgs e)
+    {
+        if (_closing || _loggingOut || IsDisposed || Disposing
+            || _currentUser == null || !_protocol.IsConnected)
+        {
+            return;
+        }
+
+        Show();
+
+        if (WindowState == FormWindowState.Minimized)
+        {
+            WindowState = FormWindowState.Normal;
+        }
+
+        Activate();
+    }
     private void ShowMessageNotification(string title, string content)
     {
         if (_closing || _loggingOut || _currentUser == null
@@ -423,6 +441,7 @@ public partial class MainForm : Form
 
         if (_messageNotification != null)
         {
+            _messageNotification.BalloonTipClicked -= MessageNotification_Clicked;
             _messageNotification.Visible = false;
             _messageNotification.Dispose();
             _messageNotification = null;
