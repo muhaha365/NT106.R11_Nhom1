@@ -46,6 +46,15 @@
         "friend.changed.event",
         "chat.message.event",
         "group.changed.event",
+        "chat.signal.request",
+        "chat.signal.response",
+        "file.chunk.request",
+        "file.chunk.response",
+        "file.receipt.request",
+        "file.receipt.response",
+        "chat.signal.event",
+        "file.chunk.event",
+        "file.receipt.event",
         "system.error.response"
       ]
     },
@@ -56,6 +65,12 @@
   "additionalProperties": false,
   "$defs": {
     "requestId": {"type": "string", "format": "uuid"},
+    "chat.signal.request.payload": {"type":"object","properties":{"ReceiverId":{"type":"integer","minimum":1,"maximum":2147483647},"Kind":{"enum":["typing","stopped","seen"]},"MessageId":{"anyOf":[{"type":"integer","minimum":1,"maximum":2147483647},{"type":"null"}]}},"required":["ReceiverId","Kind","MessageId"],"additionalProperties":false,"if":{"properties":{"Kind":{"const":"seen"}}},"then":{"properties":{"MessageId":{"type":"integer","minimum":1,"maximum":2147483647}}},"else":{"properties":{"MessageId":{"type":"null"}}}},
+    "chat.signal.event.payload": {"type":"object","properties":{"SenderId":{"type":"integer","minimum":1,"maximum":2147483647},"Kind":{"enum":["typing","stopped","seen"]},"MessageId":{"anyOf":[{"type":"integer","minimum":1,"maximum":2147483647},{"type":"null"}]}},"required":["SenderId","Kind","MessageId"],"additionalProperties":false,"if":{"properties":{"Kind":{"const":"seen"}}},"then":{"properties":{"MessageId":{"type":"integer","minimum":1,"maximum":2147483647}}},"else":{"properties":{"MessageId":{"type":"null"}}}},
+    "file.chunk.request.payload": {"type":"object","properties":{"TransferId":{"type":"string","format":"uuid","not":{"const":"00000000-0000-0000-0000-000000000000"}},"ReceiverId":{"type":"integer","minimum":1,"maximum":2147483647},"Name":{"type":"string","minLength":1,"maxLength":150},"Size":{"type":"integer","minimum":0,"maximum":16777216},"Offset":{"type":"integer","minimum":0,"maximum":16777216,"multipleOf":65536},"Data":{"type":"string","contentEncoding":"base64","maxLength":87384,"pattern":"^[A-Za-z0-9+/]*={0,2}$"},"Sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$"}},"required":["TransferId","ReceiverId","Name","Size","Offset","Data","Sha256"],"additionalProperties":false},
+    "file.chunk.event.payload": {"type":"object","properties":{"SenderId":{"type":"integer","minimum":1,"maximum":2147483647},"Chunk":{"$ref":"#/$defs/file.chunk.request.payload"}},"required":["SenderId","Chunk"],"additionalProperties":false},
+    "file.receipt.request.payload": {"type":"object","properties":{"TransferId":{"type":"string","format":"uuid","not":{"const":"00000000-0000-0000-0000-000000000000"}},"ReceiverId":{"type":"integer","minimum":1,"maximum":2147483647},"Accepted":{"type":"boolean"}},"required":["TransferId","ReceiverId","Accepted"],"additionalProperties":false},
+    "file.receipt.event.payload": {"type":"object","properties":{"SenderId":{"type":"integer","minimum":1,"maximum":2147483647},"TransferId":{"type":"string","format":"uuid","not":{"const":"00000000-0000-0000-0000-000000000000"}},"Accepted":{"type":"boolean"}},"required":["SenderId","TransferId","Accepted"],"additionalProperties":false},
     "user": {
       "type": "object",
       "properties": {
@@ -83,6 +98,7 @@
             "NOT_FOUND",
             "FORBIDDEN",
             "NOT_FRIENDS",
+            "RECIPIENT_OFFLINE",
             "FRIEND_REQUEST_EXISTS",
             "INCOMING_REQUEST_EXISTS",
             "ALREADY_FRIENDS",
@@ -318,6 +334,13 @@
     }
   },
   "allOf": [
+    {"if":{"properties":{"Type":{"const":"chat.signal.request"}}},"then":{"properties":{"Payload":{"$ref":"#/$defs/chat.signal.request.payload"},"RequestId":{"$ref":"#/$defs/requestId"}}}},
+    {"if":{"properties":{"Type":{"const":"chat.signal.event"}}},"then":{"properties":{"Payload":{"$ref":"#/$defs/chat.signal.event.payload"},"RequestId":{"type":"null"}}}},
+    {"if":{"properties":{"Type":{"const":"file.chunk.request"}}},"then":{"properties":{"Payload":{"$ref":"#/$defs/file.chunk.request.payload"},"RequestId":{"$ref":"#/$defs/requestId"}}}},
+    {"if":{"properties":{"Type":{"const":"file.chunk.event"}}},"then":{"properties":{"Payload":{"$ref":"#/$defs/file.chunk.event.payload"},"RequestId":{"type":"null"}}}},
+    {"if":{"properties":{"Type":{"const":"file.receipt.request"}}},"then":{"properties":{"Payload":{"$ref":"#/$defs/file.receipt.request.payload"},"RequestId":{"$ref":"#/$defs/requestId"}}}},
+    {"if":{"properties":{"Type":{"const":"file.receipt.event"}}},"then":{"properties":{"Payload":{"$ref":"#/$defs/file.receipt.event.payload"},"RequestId":{"type":"null"}}}},
+    {"if":{"properties":{"Type":{"enum":["chat.signal.response","file.chunk.response","file.receipt.response"]}}},"then":{"properties":{"Payload":{"allOf":[{"$ref":"#/$defs/outcome"},{"if":{"properties":{"Success":{"const":true}}},"then":{"properties":{"Data":{"type":"object","properties":{},"required":[],"additionalProperties":false}}}}]},"RequestId":{"$ref":"#/$defs/requestId"}}}},
     {
       "if": {"properties": {"Type": {"const": "chat"}}},
       "then": {

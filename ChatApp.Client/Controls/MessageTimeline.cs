@@ -13,7 +13,8 @@ internal sealed class MessageTimeline : UserControl
         Panel Host,
         RoundedPanel? Bubble,
         Label? Caption,
-        RichTextBox? Body);
+        RichTextBox? Body,
+        Control? Avatar = null);
 
     private static readonly TimeSpan GroupInterval = TimeSpan.FromMinutes(5);
 
@@ -29,11 +30,13 @@ internal sealed class MessageTimeline : UserControl
         Font = new Font("Segoe UI", 10), AccessibleName = "Chưa chọn cuộc trò chuyện"
     };
     private bool _layingOut;
+    private bool _showAvatars;
     private int _position;
     private int _suppressTopEventCount;
 
     public event EventHandler? ScrolledToTop;
     public bool IsScrollable => _scroll.Visible;
+    public bool IsAtBottom => !_scroll.Visible || _position >= _scroll.Maximum - _scroll.LargeChange + 1;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public string EmptySelectionText { get; set; } = "Chọn nhóm để bắt đầu trò chuyện\nTin nhắn và lịch sử sẽ xuất hiện tại đây.";
@@ -101,8 +104,9 @@ internal sealed class MessageTimeline : UserControl
         }
     }
 
-    public void SetMessages(IEnumerable<MessageSummary> messages, int? selfId, Func<int, string> senderName, bool scrollToEnd)
+    public void SetMessages(IEnumerable<MessageSummary> messages, int? selfId, Func<int, string> senderName, bool scrollToEnd, bool showAvatars = false)
     {
+        _showAvatars = showAvatars;
         _suppressTopEventCount++;
         try
         {
@@ -188,6 +192,18 @@ internal sealed class MessageTimeline : UserControl
                 _toolTip.SetToolTip(body, $"{name} · {localTime:dd/MM/yyyy HH:mm}");
                 bubble.Controls.Add(body);
                 host.Controls.Add(bubble);
+                RoundedPanel? avatar = null;
+                if (showAvatars && !own && !sameSenderInBlock)
+                {
+                    avatar = new RoundedPanel { FillColor = UiTheme.AvatarBg, CornerRadius = 16 };
+                    avatar.Controls.Add(new Label
+                    {
+                        Text = UiTheme.Initials(name), Dock = DockStyle.Fill,
+                        TextAlign = ContentAlignment.MiddleCenter, AccessibleName = name,
+                        ForeColor = UiTheme.Ink, Font = _captionFont
+                    });
+                    host.Controls.Add(avatar);
+                }
                 host.MouseWheel += Message_MouseWheel;
                 bubble.MouseWheel += Message_MouseWheel;
                 body.Scrolled += Message_MouseWheel;
@@ -195,7 +211,7 @@ internal sealed class MessageTimeline : UserControl
                 body.SelectionChanged += Body_SelectionChanged;
 
                 _viewport.Controls.Add(host);
-                _rows.Add(new Row(message.Id, false, own, sameSenderInBlock, host, bubble, caption, body));
+                _rows.Add(new Row(message.Id, false, own, sameSenderInBlock, host, bubble, caption, body, avatar));
 
                 plainText.AppendLine($"{name} · {localTime:dd/MM HH:mm}")
                     .AppendLine(message.Content)
@@ -304,7 +320,8 @@ internal sealed class MessageTimeline : UserControl
 
                 var body = row.Body!;
                 var bubble = row.Bubble!;
-                var maxWidth = Math.Max(ScalePixels(90), width * 83 / 100);
+                int left = ScalePixels(_showAvatars && !row.Own ? 52 : 14);
+                var maxWidth = Math.Max(ScalePixels(90), Math.Min(width * 83 / 100, width - left - ScalePixels(14)));
                 var measured = TextRenderer.MeasureText(body.Text, body.Font, new Size(maxWidth - ScalePixels(28), int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding | TextFormatFlags.ExpandTabs);
 
@@ -321,7 +338,8 @@ internal sealed class MessageTimeline : UserControl
                 var height = body.Bottom + ScalePixels(10);
                 int bottomGap = row.Compact ? ScalePixels(4) : ScalePixels(10);
                 row.Host.SetBounds(0, y - _position, width, height + bottomGap);
-                bubble.SetBounds(row.Own ? width - bubbleWidth - ScalePixels(14) : ScalePixels(14), 0, bubbleWidth, height);
+                bubble.SetBounds(row.Own ? width - bubbleWidth - ScalePixels(14) : left, 0, bubbleWidth, height);
+                row.Avatar?.SetBounds(ScalePixels(14), ScalePixels(4), ScalePixels(30), ScalePixels(30));
                 row.Caption?.SetBounds(ScalePixels(14), ScalePixels(8), bubbleWidth - ScalePixels(28), ScalePixels(22));
                 y += row.Host.Height;
             }

@@ -6,7 +6,7 @@ using ChatApp.Shared.Contracts;
 namespace ChatApp.Client.Controls;
 
 // Khung chat cá nhân 1-1: hiển thị lịch sử, gửi/nhận tin realtime với bạn bè đang chọn.
-public sealed class DirectChatPanel : UserControl
+public sealed partial class DirectChatPanel : UserControl
 {
     private readonly ProtocolClient _client;
     private readonly CancellationTokenSource _lifetime = new();
@@ -48,6 +48,7 @@ public sealed class DirectChatPanel : UserControl
     {
         ArgumentNullException.ThrowIfNull(client);
         _client = client;
+        _files = new DirectFileTransfer(client);
         _sessionLifetime = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _selectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(_sessionLifetime.Token);
 
@@ -87,7 +88,7 @@ public sealed class DirectChatPanel : UserControl
         layout.Controls.Add(_statusLabel, 0, 1);
         layout.Controls.Add(_messagesTimeline, 0, 2);
         layout.Controls.Add(UiTheme.CreateActions(_loadHistoryButton), 0, 3);
-        layout.Controls.Add(UiTheme.CreateHint("Soạn tin nhắn"), 0, 4);
+        layout.Controls.Add(_signalLabel, 0, 4);
 
         var input = new RoundedPanel
         {
@@ -101,20 +102,29 @@ public sealed class DirectChatPanel : UserControl
         _messageBox.ForeColor = UiTheme.Ink;
         input.Controls.Add(_messageBox);
         layout.Controls.Add(input, 0, 5);
-        layout.Controls.Add(UiTheme.CreateActions(_sendButton, UiTheme.CreateHint("Enter để gửi · Shift+Enter để xuống dòng")), 0, 6);
+        _emojiButton = UiTheme.CreateEmojiButton(_messageBox);
+        _fileButton = UiTheme.CreateButton("Gửi tệp", SendFile_Click);
+        _saveFileButton = UiTheme.CreateButton("Lưu tệp", SaveFile_Click);
+        layout.Controls.Add(UiTheme.CreateActions(_sendButton, _emojiButton, _fileButton, _saveFileButton), 0, 6);
 
         Controls.Add(layout);
 
         _messageBox.TextChanged += MessageBox_TextChanged;
         _messageBox.KeyDown += MessageBox_KeyDown;
         _messagesTimeline.ScrolledToTop += MessagesTimeline_ScrolledToTop;
+        _signalTimer.Tick += SignalTimer_Tick;
         _messagesTimeline.Clear();
         UpdateActions();
     }
 
     private async void SendButton_Click(object? sender, EventArgs e) { await SendAsync(); }
     private async void LoadHistoryButton_Click(object? sender, EventArgs e) { await LoadHistoryAsync(); }
-    private void MessageBox_TextChanged(object? sender, EventArgs e) { UpdateActions(); }
+    private void MessageBox_TextChanged(object? sender, EventArgs e)
+    {
+        if (_messageBox.Focused)
+            _lastTyping = _messageBox.TextLength > 0 ? Environment.TickCount64 : 0;
+        UpdateActions();
+    }
 
     private async void MessagesTimeline_ScrolledToTop(object? sender, EventArgs e)
     {
@@ -151,6 +161,7 @@ public sealed class DirectChatPanel : UserControl
         _selectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(_sessionLifetime.Token);
 
         _user = user;
+        ResetExtras();
         _peer = null;
         _messages.Clear();
         _drafts.Clear();
@@ -187,7 +198,11 @@ public sealed class DirectChatPanel : UserControl
         _selectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(_sessionLifetime.Token);
 
         _peer = peer;
+        _typingUntil = 0;
+        _lastTyping = 0;
+        _typingSent = false;
         _messages.Clear();
+        UpdateSignalLabel();
         _nextBeforeId = null;
         _historyBusy = _historyLoaded = _sending = _sendNeedsRefresh = false;
         _messagesTimeline.Clear();
@@ -401,6 +416,7 @@ public sealed class DirectChatPanel : UserControl
 
         try
         {
+            if (HandleExtraEvent(packet.Type, payload)) return;
             if (packet.Type == "chat.message.event" && payload.TryGetProperty("Message", out var messageData))
             {
                 var message = messageData.Deserialize<MessageSummary>();
@@ -473,6 +489,9 @@ public sealed class DirectChatPanel : UserControl
         bool selected = authenticated && _peer is not null;
 
         _messageBox.Enabled = selected && !_sending && !_sendNeedsRefresh;
+        _emojiButton.Enabled = _messageBox.Enabled;
+        _fileButton.Enabled = selected && !_fileBusy;
+        _saveFileButton.Enabled = authenticated && !_fileBusy && _files.ReceivedCount > 0;
         _sendButton.Enabled = selected && !_sending && _historyLoaded && !_sendNeedsRefresh && !string.IsNullOrWhiteSpace(_messageBox.Text);
         _loadHistoryButton.Enabled = selected && !_historyBusy && (!_historyLoaded || _nextBeforeId is not null || _sendNeedsRefresh);
 
@@ -486,6 +505,7 @@ public sealed class DirectChatPanel : UserControl
     {
         if (disposing && !IsDisposed)
         {
+            _signalTimer.Dispose();
             _lifetime.Cancel();
             _selectionLifetime.Cancel();
             _selectionLifetime.Dispose();

@@ -17,8 +17,8 @@ Quy ước theo code/model hiện có: header độ dài 4 byte big-endian, Pasc
 
 File đi kèm:
 
-- [protocol.schema.json](protocol.schema.json): JSON Schema Draft 2020-12 cho 40 loại gói, bao gồm gói demo.
-- [protocol.examples.jsonl](protocol.examples.jsonl): 45 mẫu JSON độc lập bao phủ mọi loại gói, không chứa header nhị phân. Khi gửi từng mẫu phải thêm header độ dài; không gửi toàn bộ file vào một socket như một kịch bản vì nhiều mẫu là response/event chỉ server được gửi.
+- [protocol.schema.json](protocol.schema.json): JSON Schema Draft 2020-12, bao gồm gói demo.
+- [protocol.examples.jsonl](protocol.examples.jsonl): Mẫu JSON độc lập, không chứa header nhị phân. Khi gửi từng mẫu phải thêm header độ dài; không gửi toàn bộ file vào một socket như một kịch bản vì nhiều mẫu là response/event chỉ server được gửi.
 
 ## 2. Cách truyền gói trên TCP
 
@@ -239,4 +239,16 @@ Kiểm tra khi có code nghiệp vụ:
 - Hai login/lời mời đồng thời, xóa bạn/thành viên trong lúc gửi: quyền/dữ liệu nhất quán.
 - History hơn 10 tin, có tin mới xen vào; cursor không làm trùng tin hiển thị.
 
-Typing/seen, file/ảnh/video, tìm tin nhắn, token lưu phiên và mã hóa đầu cuối chưa thuộc bộ gói này. File nhị phân cần thiết kế riêng, không ghi trực tiếp vào luồng gói JSON hoặc nhét nguyên file vượt trần vào Payload.
+### Heartbeat
+
+Client đã đăng nhập gửi `system.ping.request` mỗi 15 giây. Server trả `system.ping.response` với Data rỗng. Nếu server chờ 60 giây mà không nhận đủ một gói, nó đóng kết nối và dùng luồng dọn phiên có sẵn để báo offline.
+
+### Đang nhập và Đã xem trong chat 1-1
+
+`chat.signal.request` gửi `{ReceiverId, Kind, MessageId}`. Kind là `typing`, `stopped` hoặc `seen`. MessageId là null khi gõ/dừng gõ và là ID tin đã xem khi Kind là seen. Server kiểm tra quan hệ bạn bè và đối chiếu tác giả/người nhận của tin trước khi chuyển `chat.signal.event` với SenderId lấy từ phiên đăng nhập. Client báo đã xem khi cuộc trò chuyện đang mở ở cuối lịch sử trong cửa sổ đang hoạt động. Chỉ báo đang nhập tự hết sau 4 giây. Các trạng thái này có hiệu lực trong phiên online.
+
+### Gửi tệp 1-1
+
+`file.chunk.request` gửi `{TransferId, ReceiverId, Name, Size, Offset, Data, Sha256}`. Một tệp tối đa 16 MiB, mỗi khối 64 KiB (khối cuối có thể ngắn hơn), Data là Base64, Offset tính theo byte và Sha256 là mã băm hex của cả tệp. Các khối của một tệp đi theo thứ tự, trong khi mạng và giao diện vẫn xử lý các cuộc trò chuyện khác.
+
+Server chuyển từng khối cho bạn online bằng `file.chunk.event` với `{SenderId, Chunk}`. Máy nhận ghép các khối, kiểm tra SHA-256 rồi gửi `file.receipt.request` với `{TransferId, ReceiverId, Accepted}`. Server chuyển `file.receipt.event` với `{SenderId, TransferId, Accepted}`. Máy gửi chỉ xác nhận hoàn tất khi nhận Accepted=true từ đúng người nhận. Máy nhận giữ tối đa hai tệp đang nhận hoặc chờ lưu và chỉ ghi ra ổ đĩa khi người dùng chọn Lưu tệp. Tệp được chuyển trực tiếp trong phiên online.
