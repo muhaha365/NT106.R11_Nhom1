@@ -2,7 +2,7 @@
 
 Đồ án nhắn tin bằng **C# / .NET 10**, giao diện **WinForms**, giao tiếp **TCP**, xác thực bằng **Firebase Authentication** và lưu dữ liệu bằng **Cloud Firestore**.
 
-README mô tả source tại ngày **10/11/2026**. Các trạng thái bên dưới phản ánh code đã có và các điểm đã nối với nhau; không thay thế kết quả kiểm thử thực tế với Firebase.
+Tài liệu bảo vệ gồm [báo cáo kiến trúc](docs/bao-cao-kien-truc.vi.md), [biên bản kiểm thử](docs/kiem-thu-nghiem-thu.vi.md) và [kịch bản demo, phản biện](docs/demo-va-phan-bien.vi.md). Các mục bên dưới ghi lại trạng thái code tại ngày **10/11/2026**.
 
 ## 1. Kiến trúc ứng dụng
 
