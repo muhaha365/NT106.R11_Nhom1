@@ -13,6 +13,7 @@ public partial class ChatServer
 {
     private readonly List<ConnectedClient> _clients = new List<ConnectedClient>();
     private readonly Database _database;
+    private readonly SemaphoreSlim _messageWrites = new(1, 1);
     public ChatServer(Database database)
     {
         _database = database;
@@ -23,6 +24,8 @@ public partial class ChatServer
     public async Task Run(int port, CancellationToken ct)
     {
         TcpListener listener = new TcpListener(IPAddress.Loopback, port);
+        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var handlers = new List<Task>();
         try
         {
             listener.Start();
@@ -37,16 +40,17 @@ public partial class ChatServer
                 }
                 Console.WriteLine($"Client {tcpClient.Client.RemoteEndPoint} đã kết nối.");
                 
-                _ = HandleClientAsync(client, ct);
+                handlers.RemoveAll(handler => handler.IsCompleted);
+                handlers.Add(HandleClientAsync(client, shutdown.Token));
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            Console.WriteLine("Server đã dừng.");
         }
         finally
         {
             listener.Stop();
+            shutdown.Cancel();
             lock(_sessionlock)
             {
                 foreach (ConnectedClient client in _clients)
@@ -54,7 +58,9 @@ public partial class ChatServer
                     client.Dispose();
                 }
             }
+            await Task.WhenAll(handlers);
         }
+        Console.WriteLine("Server đã dừng.");
     }
     private ConnectedClient[] GetConnectedClients()
     {
@@ -1243,11 +1249,19 @@ public partial class ChatServer
                 throw new JsonException("Thiếu dữ liệu gửi tin nhắn.");
             }
 
-            var (savedMessage, recipients) = await _database.SendMessageAsync(
-                me, request.ReceiverId, request.GroupId, request.Content, ct);
-
-            result = new MessageResult(savedMessage);
-            recipientsToNotify = recipients;
+            // Các giao dịch ghi tin cùng cập nhật một bộ đếm ID trên Firestore.
+            await _messageWrites.WaitAsync(ct);
+            try
+            {
+                var (savedMessage, recipients) = await _database.SendMessageAsync(
+                    me, request.ReceiverId, request.GroupId, request.Content, ct);
+                result = new MessageResult(savedMessage);
+                recipientsToNotify = recipients;
+            }
+            finally
+            {
+                _messageWrites.Release();
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
