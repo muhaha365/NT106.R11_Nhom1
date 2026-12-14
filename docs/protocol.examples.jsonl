@@ -43,3 +43,12 @@
 {"Version":1,"Type":"chat.message.event","RequestId":null,"Payload":{"Message":{"Id":102,"SenderId":1,"ReceiverId":null,"GroupId":10,"Content":"Chào cả nhóm! 👋","SendTime":"2026-10-27T02:20:00.000Z"}}}
 {"Version":1,"Type":"auth.login.response","RequestId":"34382a65-f5e2-5d46-86f1-093b01619c54","Payload":{"Success":false,"Data":null,"Error":{"Code":"INVALID_CREDENTIALS","Message":"Tên đăng nhập hoặc mật khẩu không đúng."}}}
 {"Version":1,"Type":"system.error.response","RequestId":"34382a65-f5e2-5d46-86f1-093b01619c54","Payload":{"Code":"UNKNOWN_TYPE","Message":"Loại gói chưa được hỗ trợ."}}
+{"Version":1,"Type":"chat.signal.request","RequestId":"6e0aa361-57a6-4b79-8f5d-fba95de7c400","Payload":{"ReceiverId":2,"Kind":"typing","MessageId":null}}
+{"Version":1,"Type":"chat.signal.response","RequestId":"6e0aa361-57a6-4b79-8f5d-fba95de7c400","Payload":{"Success":true,"Data":{},"Error":null}}
+{"Version":1,"Type":"chat.signal.event","RequestId":null,"Payload":{"SenderId":1,"Kind":"typing","MessageId":null}}
+{"Version":1,"Type":"file.chunk.request","RequestId":"6e0aa361-57a6-4b79-8f5d-fba95de7c401","Payload":{"TransferId":"f57ca36d-98d1-4c33-849f-312d577ef3ad","ReceiverId":2,"Name":"hello.txt","Size":2,"Offset":0,"Data":"aGk=","Sha256":"8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"}}
+{"Version":1,"Type":"file.chunk.response","RequestId":"6e0aa361-57a6-4b79-8f5d-fba95de7c401","Payload":{"Success":true,"Data":{},"Error":null}}
+{"Version":1,"Type":"file.chunk.event","RequestId":null,"Payload":{"SenderId":1,"Chunk":{"TransferId":"f57ca36d-98d1-4c33-849f-312d577ef3ad","ReceiverId":2,"Name":"hello.txt","Size":2,"Offset":0,"Data":"aGk=","Sha256":"8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"}}}
+{"Version":1,"Type":"file.receipt.request","RequestId":"6e0aa361-57a6-4b79-8f5d-fba95de7c402","Payload":{"TransferId":"f57ca36d-98d1-4c33-849f-312d577ef3ad","ReceiverId":1,"Accepted":true}}
+{"Version":1,"Type":"file.receipt.response","RequestId":"6e0aa361-57a6-4b79-8f5d-fba95de7c402","Payload":{"Success":true,"Data":{},"Error":null}}
+{"Version":1,"Type":"file.receipt.event","RequestId":null,"Payload":{"SenderId":2,"TransferId":"f57ca36d-98d1-4c33-849f-312d577ef3ad","Accepted":true}}

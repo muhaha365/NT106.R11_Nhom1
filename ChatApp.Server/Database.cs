@@ -877,6 +877,19 @@ namespace ChatApp.Server
             }, cancellationToken: ct);
         }
 
+        public async Task<bool> AreFriendsAsync(int userId, int peerId, CancellationToken ct)
+        {
+            var friend = await _db.Collection("friendship").Document(Pair(userId, peerId)).GetSnapshotAsync(ct);
+            return friend.Exists && friend.GetValue<string>("Status") == "Accepted";
+        }
+
+        public async Task<bool> CanMarkDirectMessageReadAsync(int readerId, int senderId, int messageId, CancellationToken ct)
+        {
+            var message = await _db.Collection("messages").Document(Key(messageId)).GetSnapshotAsync(ct);
+            return message.Exists && message.GetValue<int>("SenderId") == senderId
+                && message.GetValue<int?>("ReceiverId") == readerId && message.GetValue<int?>("GroupId") is null;
+        }
+
         private static MessageSummary ReadMessage(DocumentSnapshot doc)
         {
             int id = doc.GetValue<int>("Id");

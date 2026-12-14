@@ -6,6 +6,26 @@ namespace ChatApp.Client.Controls;
 
 internal static class UiTheme
 {
+    public static Button CreateEmojiButton(TextBox input)
+    {
+        var menu = new ContextMenuStrip();
+        foreach (string emoji in new[] { "😀", "😂", "😊", "😍", "👍", "❤️", "🎉", "😢", "🙏", "🔥" })
+        {
+            menu.Items.Add(emoji, null, (_, _) =>
+            {
+                input.Focus();
+                input.SelectedText = emoji;
+            });
+        }
+        var button = CreateButton("Emoji", (sender, _) =>
+        {
+            var control = (Button)sender!;
+            menu.Show(control, new Point(0, control.Height));
+        });
+        button.ContextMenuStrip = menu;
+        button.Disposed += (_, _) => menu.Dispose();
+        return button;
+    }
     // Chỉ tạo và vẽ control. Các hàm trong file này không gửi mạng hay đọc database.
     public static readonly Color Accent = Color.FromArgb(74, 55, 40);
     public static readonly Color AccentHover = Color.FromArgb(58, 42, 30);

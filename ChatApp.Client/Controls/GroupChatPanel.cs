@@ -19,6 +19,7 @@ public sealed class GroupChatPanel : UserControl
     private readonly MessageTimeline groupMessages = new() { Name = "groupMessages", AccessibleName = "Lịch sử trò chuyện nhóm" };
     private readonly TextBox groupMessageBox = new() { Name = "groupMessageBox", Dock = DockStyle.Fill, Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, AccessibleName = "Nội dung tin nhắn nhóm" };
     private readonly Button sendGroupButton;
+    private readonly Button emojiButton;
     private readonly Button membersButton;
     private readonly Button loadHistoryButton;
     private readonly Label groupStatusLabel = UiTheme.CreateHint("Kết nối và đăng nhập để sử dụng nhóm.");
@@ -68,6 +69,7 @@ public sealed class GroupChatPanel : UserControl
         refreshGroupsButton = UiTheme.CreateButton("Tải lại", RefreshGroupsButton_Click);
         refreshGroupsButton.Name = "refreshGroupsButton";
         sendGroupButton = UiTheme.CreateButton("Gửi", SendGroupButton_Click, true);
+        emojiButton = UiTheme.CreateEmojiButton(groupMessageBox);
         sendGroupButton.Name = "sendGroupButton";
         membersButton = UiTheme.CreateButton("Thành viên", MembersButton_Click);
         membersButton.Name = "membersButton";
@@ -114,7 +116,7 @@ public sealed class GroupChatPanel : UserControl
         groupMessageBox.ForeColor = UiTheme.Ink;
         input.Controls.Add(groupMessageBox);
         right.Controls.Add(input, 0, 5);
-        right.Controls.Add(UiTheme.CreateActions(sendGroupButton, UiTheme.CreateHint("Enter để gửi · Shift+Enter để xuống dòng")), 0, 6);
+        right.Controls.Add(UiTheme.CreateActions(sendGroupButton, emojiButton, UiTheme.CreateHint("Enter để gửi · Shift+Enter để xuống dòng")), 0, 6);
         root.Controls.Add(left, 0, 0);
         root.Controls.Add(right, 1, 0);
         Controls.Add(root);
@@ -454,7 +456,7 @@ public sealed class GroupChatPanel : UserControl
     private void RenderMessages(bool scrollToEnd)
     {
         groupMessages.SetMessages(_messages.Values.OrderBy(message => message.Id), _user?.Id,
-            GetMemberName, scrollToEnd);
+            GetMemberName, scrollToEnd, showAvatars: true);
     }
 
     private string GetMemberName(int id)
@@ -743,6 +745,7 @@ public sealed class GroupChatPanel : UserControl
         createGroupButton.Enabled = authenticated && !_sending && !_dialogOpen && !_listBusy && !_createNeedsRefresh;
         membersButton.Enabled = selected && !_sending && !_dialogOpen;
         groupMessageBox.Enabled = selected && !_sending && !_dialogOpen && !_sendNeedsRefresh;
+        emojiButton.Enabled = groupMessageBox.Enabled;
         sendGroupButton.Enabled = selected && !_sending && !_dialogOpen && _historyLoaded && !_sendNeedsRefresh && !string.IsNullOrWhiteSpace(groupMessageBox.Text);
         loadHistoryButton.Enabled = selected && !_historyBusy && !_dialogOpen && (!_historyLoaded || _nextBeforeId is not null || _sendNeedsRefresh);
         if (_historyBusy) loadHistoryButton.Text = "Đang tải…";

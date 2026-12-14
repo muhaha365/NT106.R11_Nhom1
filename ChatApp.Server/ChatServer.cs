@@ -9,7 +9,7 @@ namespace ChatApp.Server;
 /// <summary>
 /// Lắng nghe TCP và tiếp nhận nhiều kết nối client.
 /// </summary>
-public class ChatServer
+public partial class ChatServer
 {
     private readonly List<ConnectedClient> _clients = new List<ConnectedClient>();
     private readonly Database _database;
@@ -75,12 +75,16 @@ public class ChatServer
     }
     private async Task HandleClientAsync(ConnectedClient sender, CancellationToken ct)
     {
+        using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         int? releasedUserId = null;
         try
         {
             while(true)
             {
-                Packet? packet = await sender.ReceivePacketAsync(ct);
+                // Nếu không nhận được một gói đầy đủ trong 60 giây, finally sẽ dọn phiên và báo offline.
+                readTimeout.CancelAfter(TimeSpan.FromSeconds(60));
+                Packet? packet = await sender.ReceivePacketAsync(readTimeout.Token);
+                readTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
                 if (packet == null)
                 {
                     Console.WriteLine($"Client {sender.Id} đã ngắt kết nối.");
@@ -108,6 +112,12 @@ public class ChatServer
                 if(packet.Type == "auth.firebase.request")
                 {
                     await HandleFirebaseLoginAsync(sender, packet, ct);
+                    continue;
+                }
+
+                if (packet.Type == "system.ping.request")
+                {
+                    await ReplyAsync(sender, packet, new EmptyResult(), null, null, ct);
                     continue;
                 }
                 
@@ -180,6 +190,11 @@ public class ChatServer
                     await HandleChatSendAsync(sender, packet, sender.UserId.Value, ct);
                     continue;
                 }
+                if (packet.Type is "chat.signal.request" or "file.chunk.request" or "file.receipt.request")
+                {
+                    await RelayChatExtraAsync(sender, packet, sender.UserId.Value, ct);
+                    continue;
+                }
                 if (packet.Type == "chat.history.request")
                 {
                     await HandleChatHistoryAsync(sender, packet, sender.UserId.Value, ct);
@@ -242,6 +257,10 @@ public class ChatServer
                     }
                 }
             }
+        }
+        catch (OperationCanceledException) when (readTimeout.IsCancellationRequested)
+        {
+            if (!ct.IsCancellationRequested) Console.WriteLine($"Client {sender.Id} không gửi tín hiệu trong 60 giây.");
         }
         catch (Exception ex)
         {

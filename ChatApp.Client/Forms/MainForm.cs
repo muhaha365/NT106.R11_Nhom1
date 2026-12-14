@@ -21,6 +21,8 @@ public partial class MainForm : Form
     private bool _connecting;
     private bool _closing;
     private bool _loggingOut;
+    private bool _pingInProgress;
+    private readonly System.Windows.Forms.Timer _heartbeat = new() { Interval = 15_000 };
     private NotifyIcon? _messageNotification;
     private int? _notificationPeerId;
     private int? _notificationGroupId;
@@ -62,9 +64,11 @@ public partial class MainForm : Form
         _groups.GroupOpened += OnGroupOpened;
         _groups.MessageNotificationRequested += OnGroupNotificationRequested;
         _friends.FriendsUpdated += _directChat.SyncPeerPresence;
+        _directChat.FileReceived += OnFileReceived;
         _protocol.EventReceived += OnPacket;
         _protocol.Disconnected += OnDisconnected;
         Shown += MainForm_Shown;
+        _heartbeat.Tick += Heartbeat_Tick;
         UpdateConnectionState();
         if (_currentUser != null)
             SetStatus("Đã đăng nhập. Chọn bạn bè hoặc nhóm để bắt đầu.");
@@ -139,6 +143,12 @@ public partial class MainForm : Form
     private void OnFriendNotificationRequested(int peerId, string title, string content)
     {
         ShowMessageNotification(title, content, peerId, null);
+    }
+
+    private void OnFileReceived(int peerId, string fileName)
+    {
+        if (_conversationTabs?.SelectedTab == _directTab && Form.ActiveForm == this) return;
+        OnFriendNotificationRequested(peerId, $"Tệp từ {_friends.GetFriendDisplayName(peerId)}", fileName);
     }
 
     private void ShowMessageNotification(string title, string content, int? peerId, int? groupId)
@@ -229,6 +239,7 @@ public partial class MainForm : Form
 
     private async void MainForm_Shown(object? sender, EventArgs e)
     {
+        _heartbeat.Start();
         await RefreshSessionAsync();
     }
 
@@ -496,6 +507,7 @@ public partial class MainForm : Form
     {
         if (_closing) return;
         _closing = true;
+        _heartbeat.Dispose();
         _notificationPeerId = null;
         _notificationGroupId = null;
         if (_messageNotification != null)
@@ -512,5 +524,20 @@ public partial class MainForm : Form
             _protocol.Disconnected -= OnDisconnected;
             _protocol.Dispose();
         }
+    }
+
+    private async void Heartbeat_Tick(object? sender, EventArgs e)
+    {
+        if (!CanSendChat || _pingInProgress || _loggingOut) return;
+        _pingInProgress = true;
+        try { await _protocol.RequestAsync<EmptyResult>("system.ping.request", new { }); }
+        catch (Exception error) when (error is ProtocolRequestException or IOException or TimeoutException
+            or InvalidOperationException or OperationCanceledException or System.Net.Sockets.SocketException)
+        {
+            // Vòng nhận dọn phiên khi mất kết nối. Nếu server vẫn đang trả lời gói khác,
+            // để server quyết định timeout thay vì ngắt giữa lúc đang gửi dữ liệu.
+            System.Diagnostics.Debug.WriteLine(error.Message);
+        }
+        finally { _pingInProgress = false; }
     }
 }
