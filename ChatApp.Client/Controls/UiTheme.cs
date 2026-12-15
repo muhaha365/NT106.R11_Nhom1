@@ -85,7 +85,7 @@ internal static class UiTheme
         return list;
     }
 
-    public static Control CreateTabs(TabControl tabs, Func<TabPage, bool>? hasUnseenItems = null)
+    public static Control CreateTabs(TabControl tabs, Func<TabPage, bool>? hasUnseenItems = null, Func<TabPage, bool>? hasIndicatorDot = null)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Card, Margin = Padding.Empty };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -94,7 +94,7 @@ internal static class UiTheme
         var navigation = new FlowLayoutPanel { Name = tabs.Name + "Navigation", Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, BackColor = Card, Margin = new Padding(0, 0, 0, 8) };
         var regularFont = new Font("Segoe UI", 9.5F, FontStyle.Regular);
         var boldFont = new Font(regularFont, FontStyle.Bold);
-        layout.Disposed += (_, _) => { regularFont.Dispose(); boldFont.Dispose(); };
+        var refreshChoices = new List<Action>();
         for (var index = 0; index < tabs.TabCount; index++)
         {
             var pageIndex = index;
@@ -106,25 +106,41 @@ internal static class UiTheme
                 Padding = new Padding(14, 7, 14, 7), Margin = new Padding(0, 0, 6, 0),
                 Cursor = Cursors.Hand, Checked = index == tabs.SelectedIndex, TextAlign = ContentAlignment.MiddleCenter
             };
-            void UpdateChoiceFont()
+            void UpdateChoiceState()
             {
-                bool bold = choice.Checked || hasUnseenItems?.Invoke(page) == true;
+                bool hasDot = hasIndicatorDot?.Invoke(page) == true;
+                bool bold = choice.Checked || hasDot || hasUnseenItems?.Invoke(page) == true;
                 choice.Font = bold ? boldFont : regularFont;
+                choice.HasIndicator = hasDot;
             }
-            UpdateChoiceFont();
+            refreshChoices.Add(UpdateChoiceState);
+            UpdateChoiceState();
             choice.FlatAppearance.BorderSize = 0;
             page.TextChanged += (_, _) => {
                 choice.Text = page.Text;
                 choice.AccessibleName = page.Text;
-                UpdateChoiceFont();
+                UpdateChoiceState();
             };
             choice.CheckedChanged += (_, _) => {
-                UpdateChoiceFont();
+                UpdateChoiceState();
                 choice.Invalidate();
                 if (choice.Checked) tabs.SelectedIndex = pageIndex;
             };
             navigation.Controls.Add(choice);
         }
+        void RefreshIndicators(object? sender, EventArgs e)
+        {
+            foreach (var update in refreshChoices) update();
+        }
+        if (tabs is PageTabs pageTabs)
+        {
+            pageTabs.IndicatorsInvalidated += RefreshIndicators;
+        }
+        layout.Disposed += (_, _) => {
+            if (tabs is PageTabs pt) pt.IndicatorsInvalidated -= RefreshIndicators;
+            regularFont.Dispose();
+            boldFont.Dispose();
+        };
         void SyncNavigation()
         {
             for (var index = 0; index < navigation.Controls.Count; index++)
@@ -264,13 +280,29 @@ internal static class UiTheme
 // Giữ cách chuyển trang bằng Ctrl+Tab; các RadioButton phía trên dùng để chọn trang.
 internal sealed class PageTabs : TabControl
 {
+    public event EventHandler? IndicatorsInvalidated;
     public PageTabs() { Appearance = TabAppearance.FlatButtons; SizeMode = TabSizeMode.Fixed; ItemSize = new Size(1, 1); }
     public override Rectangle DisplayRectangle => ClientRectangle;
+    public void RefreshIndicators() => IndicatorsInvalidated?.Invoke(this, EventArgs.Empty);
 }
 
 internal sealed class RoundedTabButton : RadioButton
 {
     private bool _hover;
+    private bool _hasIndicator;
+
+    [DefaultValue(false)]
+    public bool HasIndicator
+    {
+        get => _hasIndicator;
+        set
+        {
+            if (_hasIndicator == value) return;
+            _hasIndicator = value;
+            Invalidate();
+        }
+    }
+
     public RoundedTabButton()
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
@@ -284,7 +316,7 @@ internal sealed class RoundedTabButton : RadioButton
         var bounds = new Rectangle(1, 1, Width - 3, Height - 3);
         using var path = UiTheme.RoundedPath(bounds, 8 * DeviceDpi / 96);
         Color background = Checked ? UiTheme.AccentSoft : (_hover ? UiTheme.Surface : UiTheme.Card);
-        Color textColor = Checked ? UiTheme.Accent : UiTheme.Muted;
+        Color textColor = Checked ? UiTheme.Accent : (_hasIndicator ? UiTheme.Ink : UiTheme.Muted);
         using var fill = new SolidBrush(background);
         e.Graphics.FillPath(fill, path);
         if (Checked)
@@ -294,6 +326,17 @@ internal sealed class RoundedTabButton : RadioButton
         }
         TextRenderer.DrawText(e.Graphics, Text, Font, bounds, textColor,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        if (_hasIndicator)
+        {
+            int dotSize = Math.Max(7, 8 * DeviceDpi / 96);
+            int padX = Math.Max(4, 5 * DeviceDpi / 96);
+            int padY = Math.Max(3, 4 * DeviceDpi / 96);
+            var dot = new Rectangle(bounds.Right - dotSize - padX, bounds.Top + padY, dotSize, dotSize);
+            using var dotBrush = new SolidBrush(UiTheme.UnreadDot);
+            using var dotOutline = new Pen(background, Math.Max(1.5f, 1.5f * DeviceDpi / 96f));
+            e.Graphics.FillEllipse(dotBrush, dot);
+            e.Graphics.DrawEllipse(dotOutline, dot);
+        }
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(bounds, -4, -4));
     }
 }
