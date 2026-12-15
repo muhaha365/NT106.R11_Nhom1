@@ -48,10 +48,13 @@ public sealed class GroupChatPanel : UserControl
     private bool _sendNeedsRefresh;
     private bool _createNeedsRefresh;
     private bool _loginUnreadChecked;
+    private bool _hasUnreadGroups;
     private int? _nextBeforeId;
+    public bool HasUnreadGroups => _unreadGroups.Count > 0;
     public event Action<int, string, string>? MessageNotificationRequested;
     public event Action<string>? MembershipNotificationRequested;
     public event Action? GroupOpened;
+    public event Action? UnreadStateChanged;
     public GroupChatPanel(ProtocolClient client)
     {
         _client = client;
@@ -204,6 +207,7 @@ public sealed class GroupChatPanel : UserControl
         _drafts.Clear();
         _removedGroups.Clear();
         _unreadGroups.Clear();
+        NotifyUnreadStateChanged();
         _listBusy = _refreshQueued = _historyBusy = _historyLoaded = _sending = _dialogOpen = _sendNeedsRefresh = _createNeedsRefresh = _loginUnreadChecked = false;
         _nextBeforeId = null;
         groupsList.Items.Clear();
@@ -254,6 +258,8 @@ public sealed class GroupChatPanel : UserControl
                 _groups.Clear();
                 foreach (var group in groups.Values)
                     if (!_removedGroups.Contains(group.Id)) _groups[group.Id] = group;
+                _unreadGroups.RemoveWhere(id => !_groups.ContainsKey(id));
+                NotifyUnreadStateChanged();
                 _createNeedsRefresh = false;
                 RenderGroups();
                 if (_groups.Count == 0)
@@ -339,6 +345,7 @@ public sealed class GroupChatPanel : UserControl
         _selected = group;
         if (group is not null && _unreadGroups.Remove(group.Id))
         {
+            NotifyUnreadStateChanged();
             RenderGroups();
         }
         _messages.Clear();
@@ -591,8 +598,17 @@ public sealed class GroupChatPanel : UserControl
         }
         if (_unreadGroups.Remove(_selected.Id))
         {
+            NotifyUnreadStateChanged();
             RenderGroups();
         }
+    }
+
+    private void NotifyUnreadStateChanged()
+    {
+        bool hasUnread = _unreadGroups.Count > 0;
+        if (_hasUnreadGroups == hasUnread) return;
+        _hasUnreadGroups = hasUnread;
+        UnreadStateChanged?.Invoke();
     }
 
     // Kiểm tra tin nhắn nhóm mới gửi lúc người dùng offline ngay sau khi đăng nhập để in đậm, chấm xanh và ping.
@@ -638,6 +654,7 @@ public sealed class GroupChatPanel : UserControl
 
         if (foundUnread && CurrentSession(session))
         {
+            NotifyUnreadStateChanged();
             RenderGroups();
             try { System.Media.SystemSounds.Asterisk.Play(); }
             catch { }
@@ -670,6 +687,7 @@ public sealed class GroupChatPanel : UserControl
                 {
                     if (_unreadGroups.Add(msgGroupId))
                     {
+                        NotifyUnreadStateChanged();
                         RenderGroups();
                     }
                 }
@@ -710,6 +728,7 @@ public sealed class GroupChatPanel : UserControl
                 MembershipNotificationRequested?.Invoke($"Bạn đã được xóa khỏi nhóm {name}.");
                 _removedGroups.Add(groupId);
                 _unreadGroups.Remove(groupId);
+                NotifyUnreadStateChanged();
                 _groups.Remove(groupId);
                 _drafts.Remove(groupId);
                 if (_selected?.Id == groupId)

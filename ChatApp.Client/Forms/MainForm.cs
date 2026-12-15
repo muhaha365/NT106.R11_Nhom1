@@ -70,6 +70,7 @@ public partial class MainForm : Form
         _friends.InvitationReceived += user =>
             AddSessionNotification("Lời mời kết bạn", $"{user.DisplayName} đã gửi cho bạn lời mời kết bạn.");
         _groups.GroupOpened += OnGroupOpened;
+        _groups.UnreadStateChanged += () => _conversationTabs?.RefreshIndicators();
         _groups.MessageNotificationRequested += OnGroupNotificationRequested;
         _groups.MembershipNotificationRequested += content => AddSessionNotification("Hệ thống", content);
         _friends.FriendsUpdated += _directChat.SyncPeerPresence;
@@ -247,8 +248,10 @@ public partial class MainForm : Form
         conversationTabs.TabPages.Add(_notificationsTab);
         conversationTabs.TabPages.Add(demoTab);
         conversationTabs.SelectedIndexChanged += ConversationTabs_SelectedIndexChanged;
-        rightHost.Controls.Add(UiTheme.CreateTabs(conversationTabs,
-            page => page == _notificationsTab && _unseenNotificationCount > 0));
+        rightHost.Controls.Add(UiTheme.CreateTabs(
+            conversationTabs,
+            page => page == _notificationsTab && _unseenNotificationCount > 0,
+            page => page == _groupsTab && _groups?.HasUnreadGroups == true));
     }
 
     private void ConversationTabs_SelectedIndexChanged(object? sender, EventArgs e)
