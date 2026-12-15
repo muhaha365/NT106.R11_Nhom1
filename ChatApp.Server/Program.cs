@@ -29,7 +29,14 @@ try
     ChatServer server = new ChatServer(database);
     await server.Run(5000, cancellation.Token);
 }
-catch(SocketException ex)
+catch (SocketException ex)
 {
-    Console.WriteLine($"Lỗi mạng: {ex.Message}");
+    Console.Error.WriteLine($"Lỗi mạng: {ex.Message}");
+    Environment.ExitCode = 1;
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"Không thể khởi động server: {ex.Message}");
+    Console.Error.WriteLine("Kiểm tra lại biến môi trường FIREBASE_PROJECT_ID, GOOGLE_APPLICATION_CREDENTIALS (đường dẫn hợp lệ) và kết nối mạng.");
+    Environment.ExitCode = 1;
 }

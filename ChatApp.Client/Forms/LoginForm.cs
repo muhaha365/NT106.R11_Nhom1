@@ -13,6 +13,9 @@ namespace ChatApp.Client.Forms
             InitializeComponent();
             if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
             {
+                btn_demo_chat.Visible = false;
+                btn_demo_chat.Enabled = false;
+                btn_demo_chat.TabStop = false;
                 ApplyRoundedStyles();
             }
         }

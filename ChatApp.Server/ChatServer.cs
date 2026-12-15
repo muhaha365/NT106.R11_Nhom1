@@ -1591,7 +1591,7 @@ public partial class ChatServer
         {
             Console.Error.WriteLine($"Auth thất bại: {ex.GetType().Name}");
             code = "INTERNAL_ERROR";
-            message = "Server chưa hoàn tất xác thực. Hãy thử lại sau:";
+            message = "Server chưa hoàn tất xác thực. Hãy thử lại sau.";
         }
         await ReplyAsync(client, packet, result, code, message, ct);
 
