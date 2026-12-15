@@ -13,6 +13,12 @@ public partial class MainForm : Form
     private readonly FriendsPanel _friends;
     private readonly DirectChatPanel _directChat;
     private readonly GroupChatPanel _groups;
+    private readonly NotificationCenter _notificationCenter = new();
+    private readonly TabPage _notificationsTab = new("Thông báo")
+    {
+        Name = "notificationsTab", BackColor = UiTheme.Card, Padding = new Padding(6)
+    };
+    private int _unseenNotificationCount;
     private PageTabs? _conversationTabs;
     private TabPage? _directTab;
     private TabPage? _groupsTab;
@@ -61,8 +67,11 @@ public partial class MainForm : Form
             InitializeMessageNotification();
         }
         _friends.FriendSelected += OnFriendSelected;
+        _friends.InvitationReceived += user =>
+            AddSessionNotification("Lời mời kết bạn", $"{user.DisplayName} đã gửi cho bạn lời mời kết bạn.");
         _groups.GroupOpened += OnGroupOpened;
         _groups.MessageNotificationRequested += OnGroupNotificationRequested;
+        _groups.MembershipNotificationRequested += content => AddSessionNotification("Hệ thống", content);
         _friends.FriendsUpdated += _directChat.SyncPeerPresence;
         _directChat.FileReceived += OnFileReceived;
         _protocol.EventReceived += OnPacket;
@@ -138,11 +147,31 @@ public partial class MainForm : Form
     }
     private void OnGroupNotificationRequested(int groupId, string title, string content)
     {
+        AddSessionNotification(title, content);
         ShowMessageNotification(title, content, null, groupId);
     }
     private void OnFriendNotificationRequested(int peerId, string title, string content)
     {
+        AddSessionNotification(title, content);
         ShowMessageNotification(title, content, peerId, null);
+    }
+
+    private void AddSessionNotification(string title, string content)
+    {
+        if (_currentUser == null || _closing || _loggingOut) return;
+
+        _notificationCenter.AddNotification(title, content);
+        if (_conversationTabs?.SelectedTab != _notificationsTab)
+        {
+            _unseenNotificationCount++;
+            _notificationsTab.Text = $"Thông báo ({_unseenNotificationCount})";
+        }
+    }
+
+    private void ResetNotificationCount()
+    {
+        _unseenNotificationCount = 0;
+        _notificationsTab.Text = "Thông báo";
     }
 
     private void OnFileReceived(int peerId, string fileName)
@@ -214,9 +243,12 @@ public partial class MainForm : Form
 
         conversationTabs.TabPages.Add(directTab);
         conversationTabs.TabPages.Add(groupsTab);
+        _notificationsTab.Controls.Add(_notificationCenter);
+        conversationTabs.TabPages.Add(_notificationsTab);
         conversationTabs.TabPages.Add(demoTab);
         conversationTabs.SelectedIndexChanged += ConversationTabs_SelectedIndexChanged;
-        rightHost.Controls.Add(UiTheme.CreateTabs(conversationTabs));
+        rightHost.Controls.Add(UiTheme.CreateTabs(conversationTabs,
+            page => page == _notificationsTab && _unseenNotificationCount > 0));
     }
 
     private void ConversationTabs_SelectedIndexChanged(object? sender, EventArgs e)
@@ -229,6 +261,10 @@ public partial class MainForm : Form
         else if (_conversationTabs?.SelectedTab == _groupsTab)
         {
             _groups.ClearCurrentGroupUnread();
+        }
+        else if (_conversationTabs?.SelectedTab == _notificationsTab)
+        {
+            ResetNotificationCount();
         }
     }
 
@@ -406,6 +442,8 @@ public partial class MainForm : Form
 
     private void ShowDisconnected(string reason)
     {
+        _notificationCenter.ClearNotifications();
+        ResetNotificationCount();
         _notificationPeerId = null;
         _notificationGroupId = null;
         _currentUser = null;

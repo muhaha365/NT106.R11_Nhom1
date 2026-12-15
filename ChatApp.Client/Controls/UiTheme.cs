@@ -85,27 +85,41 @@ internal static class UiTheme
         return list;
     }
 
-    public static Control CreateTabs(TabControl tabs)
+    public static Control CreateTabs(TabControl tabs, Func<TabPage, bool>? hasUnseenItems = null)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Card, Margin = Padding.Empty };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var navigation = new FlowLayoutPanel { Name = tabs.Name + "Navigation", Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, BackColor = Card, Margin = new Padding(0, 0, 0, 8) };
+        var regularFont = new Font("Segoe UI", 9.5F, FontStyle.Regular);
+        var boldFont = new Font(regularFont, FontStyle.Bold);
+        layout.Disposed += (_, _) => { regularFont.Dispose(); boldFont.Dispose(); };
         for (var index = 0; index < tabs.TabCount; index++)
         {
             var pageIndex = index;
+            var page = tabs.TabPages[index];
             var choice = new RoundedTabButton {
-                Text = tabs.TabPages[index].Text, AccessibleName = tabs.TabPages[index].Text,
+                Text = page.Text, AccessibleName = page.Text,
                 Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat, AutoSize = true,
                 UseVisualStyleBackColor = false,
                 Padding = new Padding(14, 7, 14, 7), Margin = new Padding(0, 0, 6, 0),
-                Cursor = Cursors.Hand, Checked = index == tabs.SelectedIndex, TextAlign = ContentAlignment.MiddleCenter,
-                Font = new Font("Segoe UI", 9.5F, index == tabs.SelectedIndex ? FontStyle.Bold : FontStyle.Regular)
+                Cursor = Cursors.Hand, Checked = index == tabs.SelectedIndex, TextAlign = ContentAlignment.MiddleCenter
             };
+            void UpdateChoiceFont()
+            {
+                bool bold = choice.Checked || hasUnseenItems?.Invoke(page) == true;
+                choice.Font = bold ? boldFont : regularFont;
+            }
+            UpdateChoiceFont();
             choice.FlatAppearance.BorderSize = 0;
+            page.TextChanged += (_, _) => {
+                choice.Text = page.Text;
+                choice.AccessibleName = page.Text;
+                UpdateChoiceFont();
+            };
             choice.CheckedChanged += (_, _) => {
-                choice.Font = new Font("Segoe UI", 9.5F, choice.Checked ? FontStyle.Bold : FontStyle.Regular);
+                UpdateChoiceFont();
                 choice.Invalidate();
                 if (choice.Checked) tabs.SelectedIndex = pageIndex;
             };
