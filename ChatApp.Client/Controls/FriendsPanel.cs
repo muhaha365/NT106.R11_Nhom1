@@ -39,6 +39,7 @@ public sealed class FriendsPanel : UserControl
     private bool _refreshing, _silentRefreshing, _refreshAgain, _mutating, _searching, _needsRefresh, _loginUnreadChecked, _disposed;
 
     public event Action<UserSummary>? FriendSelected;
+    public event Action<UserSummary>? InvitationReceived;
     public event Action<IReadOnlyDictionary<int, UserSummary>>? FriendsUpdated;
 
     public FriendsPanel(ProtocolClient client)
@@ -237,10 +238,9 @@ public sealed class FriendsPanel : UserControl
                 var pending = await ReadFriendsAsync("Pending", token);
                 if (!Current(version)) return;
                 _accepted.Clear();
-                _invitations.Clear();
                 _presence.Clear();
                 foreach (var item in accepted) _accepted[item.User.Id] = item;
-                foreach (var item in pending) _invitations[item.User.Id] = item;
+                UpdateInvitations(pending);
                 _needsRefresh = false;
                 RenderLists();
                 NotifyFriendsUpdated();
@@ -300,7 +300,8 @@ public sealed class FriendsPanel : UserControl
             {
                 foreach (var item in pending)
                 {
-                    if (!_invitations.ContainsKey(item.User.Id))
+                    if (!_invitations.TryGetValue(item.User.Id, out var existing)
+                        || existing.Friendship != item.Friendship)
                     {
                         changed = true;
                         break;
@@ -311,10 +312,9 @@ public sealed class FriendsPanel : UserControl
             if (changed)
             {
                 _accepted.Clear();
-                _invitations.Clear();
                 _presence.Clear();
                 foreach (var item in accepted) _accepted[item.User.Id] = item;
-                foreach (var item in pending) _invitations[item.User.Id] = item;
+                UpdateInvitations(pending);
                 RenderLists();
                 NotifyFriendsUpdated();
             }
@@ -325,6 +325,22 @@ public sealed class FriendsPanel : UserControl
         {
             if (Current(version)) _silentRefreshing = false;
         }
+    }
+
+    private void UpdateInvitations(List<FriendEntry> pending)
+    {
+        foreach (var entry in pending)
+        {
+            if (entry.Friendship.UserReceive == _user?.Id
+                && (!_invitations.TryGetValue(entry.User.Id, out var previous)
+                    || previous.Friendship != entry.Friendship))
+            {
+                InvitationReceived?.Invoke(entry.User);
+            }
+        }
+
+        _invitations.Clear();
+        foreach (var entry in pending) _invitations[entry.User.Id] = entry;
     }
 
     private void NotifyFriendsUpdated()

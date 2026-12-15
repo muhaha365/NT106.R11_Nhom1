@@ -50,6 +50,7 @@ public sealed class GroupChatPanel : UserControl
     private bool _loginUnreadChecked;
     private int? _nextBeforeId;
     public event Action<int, string, string>? MessageNotificationRequested;
+    public event Action<string>? MembershipNotificationRequested;
     public event Action? GroupOpened;
     public GroupChatPanel(ProtocolClient client)
     {
@@ -705,6 +706,8 @@ public sealed class GroupChatPanel : UserControl
                 userId = id;
             if (action == "member_removed" && userId == _user!.Id)
             {
+                string name = _groups.TryGetValue(groupId, out var removed) ? removed.GroupName : $"#{groupId}";
+                MembershipNotificationRequested?.Invoke($"Bạn đã được xóa khỏi nhóm {name}.");
                 _removedGroups.Add(groupId);
                 _unreadGroups.Remove(groupId);
                 _groups.Remove(groupId);
@@ -724,7 +727,13 @@ public sealed class GroupChatPanel : UserControl
                 if (!_removedGroups.Contains(groupId) && payload.TryGetProperty("Group", out var groupData))
                 {
                     var group = groupData.Deserialize<GroupSummary>();
-                    if (group is not null && group.Id == groupId) { _groups[groupId] = group; RenderGroups(); }
+                    if (group is not null && group.Id == groupId)
+                    {
+                        _groups[groupId] = group;
+                        RenderGroups();
+                        if (action == "created" || (action == "member_added" && userId == _user!.Id))
+                            MembershipNotificationRequested?.Invoke($"Bạn đã được thêm vào nhóm {group.GroupName}.");
+                    }
                 }
                 if (_selected?.Id == groupId) _ = LoadMemberNamesAsync();
             }
